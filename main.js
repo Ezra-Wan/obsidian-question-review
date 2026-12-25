@@ -79,6 +79,20 @@ function parseHeaders(text,cache,prefixes){
 }
 // Earlier versions used [path, title, ordinal] or [path, "q", scope, title].
 // Neither identifies the question format. Import only against the original rules.
+// Modern, legacy ordinal and wrapped conflict keys all carry the source path.
+function mapRecordPath(key,remap){
+ if(typeof key!=="string")return key
+ try{
+  const wrapped=key.startsWith("~")
+  const tuple=JSON.parse(wrapped?key.slice(1):key)
+  if(!Array.isArray(tuple)||typeof tuple[0]!=="string")return key
+  const path=wrapped&&tuple.length===2?mapRecordPath(tuple[0],remap):remap(tuple[0])
+  if(path===tuple[0])return key
+  if(path===null)return null
+  tuple[0]=path
+  return (wrapped?"~":"")+JSON.stringify(tuple)
+ }catch{return key}
+}
 function legacyByFile(s){
  const lookup=new Map()
  for(const field of ["marks","skip","sections"]){
@@ -629,6 +643,7 @@ function setGuideMode(plugin,mode,persist=true){
  plugin.paint()
  plugin.redraw?.()
  plugin.settingsTab?.refreshLanguage()
+ if(plugin.s?.pendingRules)plugin.showRuleBanner()
 }
 // These are ordinary editable notes. Localize the example when it is opened,
 // never by translating a user's file or changing the question index.
@@ -762,6 +777,9 @@ function renderDemoGuide(root,plugin,exampleLang){
  paragraph(match,t("你会发现，这篇笔记中可识别的题目从 ","You should now see boxes beside all five questions. The number of questions recognized in this note has gone "),
   bold(t("3 道增加到了 5 道","from 3 to 5")),t("。","."))
  paragraph(match,t(
+  "保存后，窗口顶部会显示题数变化。想继续用这套规则，点「保留」再确认。只想试一试，可以选「恢复原规则」。两种操作都能先返回查看，点「×」也会先问你是否保留。",
+  "After you save, the bar at the top shows how the count changed. Choose Keep to use the new rules or Restore previous rules if you were just trying them out. You can go back before you confirm. Even the × asks before keeping your changes."))
+ paragraph(match,t(
   "如果你已经整理了不少学习资料，可以把平时写题目用的前缀加进来，省去逐题修改的麻烦。答案写在题目下方即可。识别规则会应用到当前库里的其他笔记，保存前看到的预览题数也包括它们。",
   "If you already have study notes, you can add the prefixes you use there and save yourself the trouble of rewriting every question. Write your answer below the question. These settings apply to the whole vault, so the preview also counts questions in your other notes."))
 
@@ -787,8 +805,11 @@ function renderDemoGuide(root,plugin,exampleLang){
   "有些题暂时不用背？右键点击题目，选择「免背此题」。要跳过整节，右键点击二级标题，选择「本节全部免背」。想恢复逐题选择时，在同一处选「按条目管理」。",
   "If you don’t need to study a question, right-click it and choose Skip this question. To skip a whole section, right-click its level 2 heading and choose Skip this entire section. Choose Use question settings in the same menu to go back to deciding question by question."))
  paragraph(groups,t(
-  "经常调整分组的话，可以在「背诵设置 → 自定义快捷键」里给「当前章背诵分组」设一个顺手的组合键。打开分组菜单后，按组名前的数字即可选组，按 ",
-  "If you move notes between groups often, open Review settings → Customize hotkeys and assign a shortcut to Choose a group. Once the picker opens, press the number beside a group to select it, or press "),code("C"),t(" 可以新建组。"," to create a group."))
+  "经常调整分组的话，在「背诵设置 → 自定义快捷键」里选择「当前章背诵分组」，点击「配置」就能在 Obsidian 里设置组合键。打开分组菜单后，按组名前的数字即可选组，按 ",
+  "If you move notes between groups often, select Choose a group under Review settings → Customize hotkeys. Click Configure to assign a shortcut in Obsidian. Once the picker opens, press the number beside a group to select it, or press "),code("C"),t(" 可以新建组。"," to create a group."))
+ paragraph(groups,t(
+  "删除背诵组时，默认会保留打卡记录。如果你已经结束这轮复习，也可以勾选同时清除本组独有的打卡记录。其他组仍在使用的笔记会保留进度，笔记原文也不会被删掉。",
+  "Deleting a group keeps your review history by default. If you’re finished with it, you can also delete the records for notes that belong only to that group. Notes in other groups keep their progress. Your notes stay in the vault."))
  const keys=el(groups,"xr-demo-keys")
  guideBindings(plugin).then(({keys:bindings,known})=>{
   if(!known||!root.contains(keys))return
@@ -949,6 +970,15 @@ preferenceSections.push({
   const changed=()=>JSON.stringify(initial)!==JSON.stringify(draft)
   const valid=()=>!pending&&!!(draft.levels.length||draft.prefixes.length)&&(warning.hidden||confirm.checked)
   preferenceHeader(root,t("题目识别","Question matching"),"xr-match-reset",()=>load(matchingRules()),t)
+  if(p.s.pendingRules){
+   const review=keyboardButton(root,"xr-pending-hint",t("上一次规则更改尚未确认，点击查看","Review your previous change before editing the rules again"),()=>{
+    p.settingsTab.keepDraft=true
+    p.app.setting.close()
+    p.showRuleBanner()
+   })
+   root.querySelector(".xr-match-reset").disabled=true
+   review.title=t("返回笔记，选择保留或恢复","Return to your notes to keep or restore the rules")
+  }
   const heading=t("标题级别","Heading levels"),line=t("行首前缀","Line prefixes")
   const levels=preferenceRow(root,heading)
   levels.classList.add("xr-levels")
@@ -965,6 +995,10 @@ preferenceSections.push({
    return b
   })
   const prefixes=el(preferenceRow(root,line),"xr-prefixes",null,"input")
+  if(p.s.pendingRules){
+   prefixes.disabled=true
+   for(const button of buttons)button.disabled=true
+  }
   prefixes.type="text"
   prefixes.spellcheck=false
   prefixes.setAttribute("aria-label",line)
@@ -995,8 +1029,8 @@ preferenceSections.push({
      if(approvalVersion!==p.version)confirm.checked=false
      approvalVersion=p.version
      warning.hidden=false
-     detail.textContent=t("有 "+newConflicts+" 道题会重名。确认清除这些题的打卡和单题免背记录，重名期间暂停打卡。",
-      newConflicts+" questions will conflict. Clear their marks and individual exclusions, and pause check-ins until renamed.")
+     detail.textContent=t("有 "+newConflicts+" 道题会重名。我已了解，重名期间会暂停打卡，保留新规则将清除这些题的打卡和单题免背记录。",
+      newConflicts+" questions will conflict. I understand that reviews will be paused for duplicates and keeping these rules will clear their marks and individual exclusions.")
     }
    }
    validate()
@@ -1191,6 +1225,15 @@ class Options extends (PluginSettingTab||class{}){
   this.keepDraft=false
   this.render(snapshot)
  }
+ refreshRules(){
+  const draft=this.snapshot()||this.pending
+  if(draft){
+   // An external resolution must not reapply the superseded draft.
+   const index=[...preferenceSections].sort((a,b)=>a.order-b.order).findIndex(s=>s.css==="xr-match-prefs")
+   draft[index]=null
+   if(this.parts)this.render(draft)
+  }
+ }
  refreshLanguage(){
   if(!this.parts||this.busy||this.page.lang===this.p.guideLang)return
   this.render(this.snapshot())
@@ -1254,10 +1297,15 @@ class Options extends (PluginSettingTab||class{}){
    const changes=this.parts.filter(part=>part.changed())
    const patch={}
    for(const part of changes)part.apply?.(patch)
-   await this.p.savePreferences(patch,changes.some(part=>part.reindex))
+   const review=!!patch.matching
+   await this.p.savePreferences(patch,changes.some(part=>part.reindex),review?"start":null)
    this.busy=false
    this.pending=null
-   if(this.parts)this.render()
+   if(review){
+    const settings=this.p.app.setting
+    if(settings?.activeTab===this)settings.close()
+    this.p.showRuleBanner()
+   }else if(this.parts)this.render()
   }catch{
    this.busy=false
    const failure=localText(this.p)("保存失败，请重试","Couldn’t save. Try again.")
@@ -1321,12 +1369,27 @@ module.exports=class Study extends Plugin{
    }))
   }
   addEditor(this)
-  w.onLayoutReady(()=>{if(!this.dead){this.ready=true;this.loadNotes()}})
+  w.onLayoutReady(()=>{
+   if(this.dead)return
+   this.ready=true
+   this.loadNotes()
+   if(this.s.pendingRules)this.showRuleBanner()
+  })
  }
- previewMatching(value,scope={}){
+ restoreDisplaced(draft){
+  // Restore only records that matching displaced, never later changes to the same key.
+  for(const field of ["marks","skip"]){
+   const entries=this.s.pendingRules?.removed?.[field]
+   if(!entries)continue
+   for(const [key,value] of Object.entries(entries)){
+    if(!Object.hasOwn(draft[field],key))draft[field][key]=value
+   }
+  }
+ }
+ previewMatching(value,scope={},restore=false){
   // Analyse a separate state: even duplicate cleanup and legacy upgrades stay private.
   const options={...this.s.options,...scope,matching:matchingRules(value)}
-  if(Object.keys(scope).every(k=>scope[k]===this.s.options[k])&&JSON.stringify(options.matching)===JSON.stringify(matchingRules(this.s.options))){
+  if(!restore&&Object.keys(scope).every(k=>scope[k]===this.s.options[k])&&JSON.stringify(options.matching)===JSON.stringify(matchingRules(this.s.options))){
    let total=0,conflicts=0
    for(const c of this.idx.values())if(c.def)for(const q of c.qs){
     if(this.skipped(q))continue
@@ -1337,6 +1400,7 @@ module.exports=class Study extends Plugin{
   }
   const draft={...this.s,options,unmatched:[]}
   for(const field of ["marks","skip","sections","legacySections"])draft[field]={...this.s[field]}
+  if(restore)this.restoreDisplaced(draft)
   const old=legacyByFile(draft)
   let total=0,conflicts=0,newConflicts=0
   for(const [path,{list}] of this.raw){
@@ -1480,23 +1544,41 @@ module.exports=class Study extends Plugin{
   if(i==null)delete map[key];else map[key]=i
   this.save(true)
  }
- // Handle explicit deletion and path reuse before the debounced rescan.
- forget(path){
+ // Archived, unmatched records follow their note through moves and deletions.
+ remapRecords(remap){
   let changed=false
-  const inside=p=>typeof p==="string"&&(p===path||p.startsWith(path+"/"))
-  for(const p of [...this.raw.keys()])if(inside(p)){this.raw.delete(p);this.idx.delete(p)}
-  for(const field of ["groups","folders","documents","marks","skip","sections","legacySections"]){
-   const map=this.s[field]||{}
-   for(const k of Object.keys(map)){
-    let p=k
-    if(field!=="groups"&&field!=="folders"&&field!=="documents"){
-     try{p=JSON.parse(k.replace(/^~/,""))[0]}catch{continue}
-    }
-    if(!inside(p))continue
-    delete map[k];changed=true
+  for(const [field,map] of this.recordMaps()){
+   const literal=field==="groups"||field==="folders"||field==="documents"
+   for(const [key,value] of Object.entries(map)){
+    const to=literal?remap(key):mapRecordPath(key,remap)
+    if(key===to)continue
+    delete map[key]
+    if(to!==null)map[to]=value
+    changed=true
    }
   }
+  if(Array.isArray(this.s.unmatched))this.s.unmatched=this.s.unmatched.filter(row=>{
+   if(!Array.isArray(row)||!["marks","skip","sections"].includes(row[0]))return true
+   const to=mapRecordPath(row[1],remap)
+   if(row[1]===to)return true
+   changed=true
+   if(to===null)return false
+   row[1]=to
+   return true
+  })
   return changed
+ }
+ *recordMaps(){
+  for(const field of ["groups","folders","documents","marks","skip","sections","legacySections"]){
+   yield [field,this.s[field]||{}]
+   const removed=this.s.pendingRules?.removed?.[field]
+   if(removed)yield [field,removed]
+  }
+ }
+ forget(path){
+  const inside=p=>typeof p==="string"&&(p===path||p.startsWith(path+"/"))
+  for(const p of [...this.raw.keys()])if(inside(p)){this.raw.delete(p);this.idx.delete(p)}
+  return this.remapRecords(p=>inside(p)?null:p)
  }
  rename(old,next){
   if(!old||!next||old===next)return
@@ -1511,26 +1593,24 @@ module.exports=class Study extends Plugin{
    if(remap(p)===p)continue
    this.raw.delete(p);this.raw.set(remap(p),rec)
   }
-  for(const field of ["groups","folders","documents","marks","skip","sections","legacySections"]){
-   const map=this.s[field]||{}
-   for(const [k,v] of Object.entries(map)){
-    let key=remap(k)
-    if(field!=="groups"&&field!=="folders"&&field!=="documents"){
-     if(!k.startsWith("["))continue
-     try{
-      const [p,...tail]=JSON.parse(k)
-      if(p===remap(p))continue
-      key=JSON.stringify([remap(p),...tail])
-     }catch{continue}
-    }
-    if(key!==k){delete map[k];map[key]=v;changed=true}
-   }
-  }
+  changed=this.remapRecords(remap)||changed
   if(changed)this.save(true);else this.reindex()
  }
  refresh(){clearTimeout(this.wait);this.wait=setTimeout(()=>this.loadNotes(),150)}
  index(f,list,old){
   const c=analyse(f,list,this.s,old)
+  // A duplicate resolved by editing the note must not acquire an old checkmark on undo.
+  if(!list.pending&&this.s.pendingRules){
+   const prefix="["+JSON.stringify(f.path)+',"q",'
+   for(const records of Object.values(this.s.pendingRules.removed)){
+    for(const key of Object.keys(records)){
+     if(key.startsWith(prefix)&&!c.entries.some(r=>r.base===key&&r.conflict)){
+      delete records[key]
+      c.dirty=true
+     }
+    }
+   }
+  }
   if(!list.length)this.idx.delete(f.path)
   else this.idx.set(f.path,c)
   return c.dirty
@@ -1593,15 +1673,37 @@ module.exports=class Study extends Plugin{
  }
  // Stage matching and any conflict cleanup together. Never publish a draft
  // to the live index or to a later check-in if writing the settings fails.
- savePreferences(patch,reindex=false){
+ savePreferences(patch,reindex=false,review=null){
   const version=this.version
   const write=this.queue.then(async()=>{
    if(this.dead||version!==this.version)throw Error("Review state changed")
    const draft=JSON.parse(JSON.stringify(this.s))
+   const prior=this.s.pendingRules
+   if(review==="start"&&prior)throw Error("Unresolved rule change")
+   if(review==="keep"||review==="restore"){
+    if(!prior)throw Error("No pending rule change")
+    if(review==="restore")this.restoreDisplaced(draft)
+    delete draft.pendingRules
+   }
    Object.assign(draft.options,patch)
    if(reindex){
     const old=legacyByFile(draft)
-    for(const [path,x] of this.raw)analyse({path},x.list,draft,old)
+    let count=0
+    for(const [path,x] of this.raw){
+     const note=analyse({path},x.list,draft,old)
+     if(note.def)for(const q of note.qs)if(!this.skipped(q,draft))count++
+    }
+    if(review==="start"){
+     const before=matchingRules(this.s.options)
+     const removed={marks:{},skip:{}}
+     for(const field of ["marks","skip"]){
+      for(const [key,value] of Object.entries(this.s[field])){
+       if(!Object.hasOwn(draft[field],key)&&key.startsWith("["))removed[field][key]=value
+      }
+     }
+     const from=this.stats(this.items.filter(c=>c.def)).n
+     draft.pendingRules={before,from,to:count,removed}
+    }
    }
    await this.saveData(draft)
    if(this.dead)return
@@ -1612,6 +1714,8 @@ module.exports=class Study extends Plugin{
    }
    this.error=false
    Object.assign(this.s.options,patch)
+   if(review==="start")this.s.pendingRules=draft.pendingRules
+   else if(review)delete this.s.pendingRules
    if(reindex){
     for(const field of ["marks","skip","sections","legacySections","unmatched"]){
      if(field in draft)this.s[field]=draft[field]
@@ -1663,6 +1767,77 @@ module.exports=class Study extends Plugin{
    workspace.setActiveLeaf?.(open,{focus:true})
   }else await workspace.getLeaf("tab").openFile(file,{active:true,state:{mode:"preview"}})
   return file
+ }
+ showRuleBanner(action=null){
+  const pending=this.s.pendingRules
+  if(this.dead||!pending)return
+  const t=localText(this),before=pending.before,current=matchingRules(this.s.options)
+  const banner=this.ruleBanner??=el(document.body,"xr-rule-banner",null,"section")
+  banner.replaceChildren()
+  banner.lang=this.guideLang
+  banner.setAttribute("aria-label",t("题目识别规则","Question matching"))
+  const body=el(banner,"xr-rule-body")
+  body.setAttribute("aria-live","polite")
+  body.setAttribute("aria-atomic","true")
+  const title=el(body,"",null,"strong")
+  const detail=el(body,"xr-rule-detail")
+  const buttons=el(banner,"xr-rule-actions")
+  const total=pending.from+" → "+pending.to
+  if(!action){
+   title.textContent=t("是否保留新的题目识别规则？","Keep the new question matching rules?")
+   const changes=[]
+   for(const [a,b,label] of [[before,current,t("新增 ","Added ")],[current,before,t("移除 ","Removed ")]]){
+    const diff=[...b.levels.filter(n=>!a.levels.includes(n)).map(n=>"H"+n),...b.prefixes.filter(x=>!a.prefixes.includes(x))]
+    if(diff.length)changes.push(label+diff.join(t("、",", ")))
+   }
+   detail.textContent=[t("应背题数 ","Questions to review ")+total,...changes].join(" · ")
+   detail.title=detail.textContent
+   keyboardButton(buttons,"xr-rule-restore",t("恢复原规则","Restore previous rules"),()=>this.showRuleBanner("restore"))
+   keyboardButton(buttons,"xr-rule-keep mod-cta",t("保留","Keep"),()=>this.showRuleBanner("keep"))
+   const dismiss=keyboardButton(buttons,"xr-rule-dismiss","×",()=>this.showRuleBanner("dismiss"))
+   dismiss.title=t("保留新规则并关闭提示","Keep the new rules and dismiss this message")
+   dismiss.setAttribute("aria-label",dismiss.title)
+   return
+  }
+  const restore=action==="restore",dismiss=action==="dismiss"
+  const lost=Object.keys(pending.removed.marks).length+Object.keys(pending.removed.skip).length
+  if(restore){
+   title.textContent=t("恢复上一次的识别规则？","Restore the previous matching rules?")
+   const preview=this.previewMatching(before,{},true)
+   detail.textContent=t("恢复后应背 "+preview.total+" 题。其他设置保持不变。","You’ll have "+preview.total+" questions to review. Your other settings will stay the same.")
+   if(preview.newConflicts)detail.textContent+=t("其中 "+preview.newConflicts+" 道题会重名，相关打卡和单题免背记录将被清除。"," This will clear reviews and individual exclusions for "+preview.newConflicts+" conflicting questions.")
+  }else{
+   title.textContent=dismiss?t("保留新规则并关闭提示？","Keep the new rules and close this message?"):t("确认保留新的识别规则？","Keep these matching rules?")
+   detail.textContent=lost?t("确认后，因重名移除的 "+lost+" 条打卡或免背记录将无法恢复。","The "+lost+" review or exclusion records removed because of duplicate questions will be permanently deleted."):
+    t("新规则已保存。确认后，将无法从这里恢复上一次的规则。","Your new rules are saved. Once you confirm, this option to restore your previous rules will go away.")
+  }
+  const back=keyboardButton(buttons,"xr-rule-back",t("返回","Back"),()=>{
+   this.showRuleBanner()
+   banner.querySelector(".xr-rule-"+action)?.focus()
+  })
+  const label=restore?t("确认恢复","Restore rules"):dismiss?t("保留并关闭","Keep and close"):t("确认保留","Keep rules")
+  const version=this.version
+  const confirm=keyboardButton(buttons,"xr-rule-confirm mod-cta",label,async()=>{
+   if(this.s.pendingRules!==pending||confirm.disabled)return
+   if(restore&&version!==this.version){
+    this.showRuleBanner(action)
+    el(banner.querySelector(".xr-rule-body"),"xr-rule-detail",t("笔记或进度有更新，请核对后再次确认。","Your notes or progress changed. Check the updated count and confirm again."))
+    return
+   }
+   confirm.disabled=back.disabled=true
+   try{
+    await this.savePreferences(restore?{matching:before}:{},restore,restore?"restore":"keep")
+    banner.remove()
+    this.ruleBanner=null
+    this.settingsTab?.refreshRules()
+   }catch{
+    if(!this.dead&&this.s.pendingRules){
+     this.showRuleBanner(action)
+     el(banner.querySelector(".xr-rule-body"),"xr-pref-error",t("未能完成操作，请检查当前状态后重试。","Couldn’t complete that change. Check the current rules and try again."))
+    }
+   }
+  })
+  back.focus({preventScroll:true})
  }
  async openPreferences(){
   const setting=this.app.setting
@@ -1759,7 +1934,8 @@ module.exports=class Study extends Plugin{
    }
    return paths.get(path)
   }
-  const keys=Object.keys(this.s.marks).filter(belongs)
+  const pending=this.s.pendingRules?.removed?.marks||{}
+  const keys=[...new Set([...Object.keys(this.s.marks),...Object.keys(pending)])].filter(belongs)
   const unmatched=new Set()
   if(Array.isArray(this.s.unmatched))this.s.unmatched.forEach((row,i)=>{
    if(row?.[0]==="marks"&&belongs(row[1]))unmatched.add(i)
@@ -1772,7 +1948,10 @@ module.exports=class Study extends Plugin{
    const draft=JSON.parse(JSON.stringify(this.s))
    if(clear){
     const {keys,unmatched}=this.groupProgress(id)
-    for(const key of keys)delete draft.marks[key]
+    for(const key of keys){
+     delete draft.marks[key]
+     if(draft.pendingRules)delete draft.pendingRules.removed.marks[key]
+    }
     if(unmatched.size)draft.unmatched=draft.unmatched.filter((r,i)=>!unmatched.has(i))
    }
    draft.decks=draft.decks.filter(g=>g.id!==id)
@@ -1791,10 +1970,11 @@ module.exports=class Study extends Plugin{
     throw Error("Review group changed")
    }
    this.error=false
-   for(const key of ["decks","groups","folders","marks","unmatched"])if(key in draft)this.s[key]=draft[key]
+   for(const key of ["decks","groups","folders","marks","unmatched","pendingRules"])if(key in draft)this.s[key]=draft[key]
    this.s.options.autoGroup=draft.options.autoGroup
    this.refreshCommands()
    this.reindex()
+   if(this.ruleBanner&&this.s.pendingRules)this.showRuleBanner()
   })
   this.queue=write.catch(()=>{})
   return write
@@ -2027,6 +2207,7 @@ module.exports=class Study extends Plugin{
  }
  onunload(){
   this.dialog?.close()
+  this.ruleBanner?.remove()
   this.settingsTab?.hide()
   this.guideBlocks.clear()
   this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
