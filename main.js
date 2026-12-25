@@ -707,11 +707,11 @@ class ReviewPreferences extends (Modal||class{}){
   const icon=el(help,"xr-guide-icon","?","span")
   icon.setAttribute("aria-hidden","true")
   help.prepend(icon)
-  const body=el(root,"xr-pref-body")
+  const body=this.body=el(root,"xr-pref-body")
   const footer=el(root,"xr-pref-foot")
   const message=el(footer,"xr-pref-error",null,"span")
   message.setAttribute("role","alert")
-  keyboardButton(footer,"xr-prefs-cancel",t("取消","Cancel"),()=>this.close())
+  this.cancelButton=keyboardButton(footer,"xr-prefs-cancel",t("取消","Cancel"),()=>this.close())
   const save=keyboardButton(footer,"xr-prefs-save mod-cta",t("保存","Save"),()=>this.submit())
   const parts=this.parts=[]
   const validate=()=>{save.disabled=!!this.busy||parts.some(part=>!part.valid())}
@@ -729,20 +729,19 @@ class ReviewPreferences extends (Modal||class{}){
   for(const part of this.parts)part.check?.()
   this.validate()
   if(this.saveButton.disabled)return
-  this.busy=true
+  this.busy=this.body.inert=this.cancelButton.disabled=true
   this.validate()
   try{
    const changes=this.parts.filter(part=>part.changed())
-   for(const part of changes)part.apply?.()
+   const patch={}
+   for(const part of changes)part.apply?.(patch)
    const update=changes.find(part=>part.reindex)
-   if(update)await update.reindex()
-   else if(changes.length||this.p.error)this.p.save()
-   await this.p.queue
-   if(this.p.error)throw Error("save")
+   if(update)await update.reindex(patch)
+   else if(changes.length||this.p.error)await this.p.savePreferences(patch)
    if(!this.closed)this.close()
   }catch{
    this.message.textContent=this.p.guideLang==="zh"?"保存失败，请重试":"Unable to save. Try again."
-   this.busy=false
+   this.busy=this.body.inert=this.cancelButton.disabled=false
    this.validate()
   }
  }
@@ -1048,6 +1047,38 @@ module.exports=class Study extends Plugin{
   const qs=cs.flatMap(c=>c.qs).filter(q=>!this.skipped(q))
   const rounds=[1,2,3].map(i=>qs.filter(q=>this.mark(q)>=i).length)
   return {n:qs.length,d:rounds[0],rounds}
+ }
+ // Stage matching and any conflict cleanup together. Never publish a draft
+ // to the live index or to a later check-in if writing the settings fails.
+ savePreferences(patch,reindex=false){
+  const version=this.version
+  const write=this.queue.then(async()=>{
+   if(this.dead||version!==this.version)throw Error("Review state changed")
+   const draft=JSON.parse(JSON.stringify(this.s))
+   Object.assign(draft.options,patch)
+   if(reindex){
+    const old=legacyByFile(draft)
+    for(const [path,x] of this.raw)analyse({path},x.list,draft,old)
+   }
+   await this.saveData(draft)
+   if(this.dead)return
+   if(version!==this.version){
+    // A vault event arrived during the write. Preserve the newer state.
+    this.persist()
+    throw Error("Review state changed")
+   }
+   this.error=false
+   Object.assign(this.s.options,patch)
+   if(reindex){
+    for(const field of ["marks","skip","sections","legacySections","unmatched"]){
+     if(field in draft)this.s[field]=draft[field]
+    }
+    this.reindex()
+   }else this.invalidate()
+  })
+  // Keep later vault writes running even if this dialog reports a failure.
+  this.queue=write.catch(()=>{})
+  return write
  }
  save(reindex=false){
   this.error=false
