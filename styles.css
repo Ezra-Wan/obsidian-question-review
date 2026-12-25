@@ -309,13 +309,11 @@ body .xr-h-line button.xr-space-open,body .xr-demo-head button.xr-demo-open{
  font-size:var(--font-ui-small,14px);line-height:1.45;height:auto
 }
 body .xr-h-line button.xr-space-open:hover,body .xr-demo-head button.xr-demo-open:hover{color:var(--text-accent-hover);background:var(--background-modifier-hover)}
-.xr-demo-guide dl.xr-demo-list{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.65em 1.25em;font-size:.94em;margin:.9em 0 0}
-.xr-demo-guide .xr-demo-list :is(dt,dd){margin:0;padding:0}
-.xr-demo-guide .xr-demo-list dt{font-weight:600;color:var(--text-normal)}
-.xr-demo-guide .xr-demo-list dd{color:var(--text-muted)}
+.xr-demo-guide dl.xr-demo-list{display:block;margin:1em 0 0;padding:0;font-size:.96em;line-height:1.7}
+.xr-demo-guide .xr-demo-list :is(dt,dd,p){margin:0;padding:0}
+.xr-demo-guide .xr-demo-list dt{font-weight:600;line-height:1.5;color:var(--text-normal)}
+.xr-demo-guide .xr-demo-list dd{margin-top:.3em;color:color-mix(in srgb,var(--text-normal) 65%,var(--text-muted))}
+.xr-demo-guide .xr-demo-list dd+dt{margin-top:1.2em}
+.xr-demo-guide .xr-demo-list p+p{margin-top:.55em}
+.xr-demo-guide .xr-demo-list strong{color:var(--text-normal);font-weight:700}
 .xr-demo-guide .xr-demo-list code{white-space:nowrap;font-size:.93em}
-.xr-demo-guide{container-type:inline-size}
-@container (max-width:440px){
- .xr-demo-guide dl.xr-demo-list{grid-template-columns:1fr;row-gap:.2em}
- .xr-demo-guide .xr-demo-list dt:not(:first-child){margin-top:.5em}
-}

@@ -551,7 +551,11 @@ function setupGuide(plugin){
   // Only an explicitly empty guide block opts in. Never hide code a user wrote.
   if(source.trim()){el(host,"",source,"pre");return}
   const root=el(host,"xr-demo-guide",null,"section")
-  const render=()=>renderDemoGuide(root,plugin)
+  const render=()=>{
+   const sourceText=ctx?.getSectionInfo?.(host)?.text??plugin.raw?.get(ctx?.sourcePath)?.list.rev
+   const exampleLang=sourceText&&["zh","en"].find(lang=>revision(sourceText).trim()===spaceExample(lang).text.trim())
+   renderDemoGuide(root,plugin,exampleLang)
+  }
   plugin.guideBlocks.add(render)
   if(MarkdownRenderChild&&ctx?.addChild){
    const owner=new MarkdownRenderChild(host)
@@ -601,7 +605,7 @@ function spaceExample(language){
   "```question-review-guide\n```\n"].join("\n\n")
  return {name,text}
 }
-function renderDemoGuide(root,plugin){
+function renderDemoGuide(root,plugin,exampleLang){
  const t=(zh,en)=>plugin.guideLang==="zh"?zh:en
  root.replaceChildren()
  root.lang=plugin.guideLang
@@ -611,24 +615,41 @@ function renderDemoGuide(root,plugin){
  el(head,"",title,"strong")
  keyboardButton(head,"xr-demo-open",t("操作速查","Quick guide"),()=>plugin.openGuide())
  const list=el(root,"xr-demo-list",null,"dl")
- function tip(label,...parts){
+ function tip(label){
   el(list,"",label,"dt")
-  const copy=el(list,"",null,"dd")
-  for(const [i,part] of parts.entries()){
-   if(i%2)el(copy,"",part,"code")
-   else copy.append(part)
-  }
+  return el(list,"",null,"dd")
  }
- tip(t("打卡与撤销","Check in"),
-     t("点题末第一格记为已背。再点最右边的对勾，撤销一次。",
-       "Click the first mark after a question to count it as done. Click the last checkmark to undo."))
- tip(t("识别更多题","Find questions"),
-     t("在背诵设置里选中 ","In review settings, select "),"H4",
-     t("，把 "," and add "),t("问：","Ask:"),t(" 加到行首前缀。先看题数变化，再决定是否保存。",
-       " to the prefixes. Preview the count before saving."))
- tip(t("只展示文字","Show as text"),
-     t("行首写 ","Start a line with "),"Q\\:",t("，阅读时会显示为 "," to display "),"Q:",
-     t("，不会生成打卡项。"," without creating a question."))
+ function paragraph(parent,...parts){
+  const line=el(parent,"",null,"p")
+  for(const [i,part] of parts.entries()){
+   if(i%2)el(line,"",part,"code")
+   else line.append(part)
+  }
+  return line
+ }
+ const check=tip(t("如何打卡和撤销？","How do I mark a question as done or undo a review?"))
+ paragraph(check,t(
+  "每道题末尾有三个方格，分别记录第一遍、第二遍和第三遍复习。点击第一个方格，即可将该题计入已背进度。再次点击最后一个已勾选的方格，可以撤销一次打卡。",
+  "The three boxes after each question track your first, second and third reviews. Click the first box to count the question as done. To undo one review, click the last checked box again."))
+ const match=tip(t("如何让插件识别更多题目？","How can I include more questions?"))
+ paragraph(match,t("默认情况下，插件只识别三级标题（H3）和以 ","By default, the plugin recognizes only level 3 headings (H3) and questions that start with "),
+  "Q:",t(" 或 "," or "),"Q：",t(" 开头的题目。","."))
+ if(exampleLang){
+  const step=paragraph(match,t(
+   "打开背诵设置，额外选中四级标题（H4），并添加行首前缀 ",
+   "Open Review settings, also select level 4 headings (H4), and add the line prefix "),
+   exampleLang==="zh"?"问：":"Ask:",t("。你会发现，这篇笔记中可识别的题目从 ",". The number of questions recognized in this note will go "))
+  el(step,"",t("3 道增加到了 5 道","from 3 to 5"),"strong")
+  step.append(t("。","."))
+ }else{
+  paragraph(match,t(
+   "打开背诵设置，在「题目识别」中选中更多标题级别，或添加行首前缀。确认预览中的应背题数后，点击保存。",
+   "Open Review settings. Under Question matching, select more heading levels or add line prefixes. Check the question count in the preview, then click Save."))
+ }
+ const escape=tip(t("如何避免普通文字被识别为题目？","How can I show a prefix as ordinary text?"))
+ paragraph(escape,t("如果你希望在行首使用 ","To start a line with "),"Q:",
+  t("，但不希望它被识别为题目，可以在冒号前插入反斜杠，写成 "," without creating a question, insert a backslash before the colon and type "),
+  "Q\\:",t("。阅读时仍会正常显示为 ",". In reading view, it still appears as "),"Q:",t("。","."))
 }
 function hideOffer(plugin){
  if(!plugin.offerGuide)return
