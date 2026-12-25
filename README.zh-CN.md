@@ -79,6 +79,6 @@ Q：太阳系中哪颗行星公转一周用时最短？
 
 ## 开发
 
-`main.js` 就是 Obsidian 加载的源码，无需构建。使用 Node.js 22.15 及以上的 22.x 版本或 Node.js 24，运行 `node --test tests/random-review.test.cjs` 即可在不打开笔记库的情况下测试抽题和跳转逻辑。
+`main.js` 就是 Obsidian 加载的源码，无需构建。实时预览使用的 CodeMirror 模块由 Obsidian 提供。使用 Node.js 22.15 及以上的 22.x 版本或 Node.js 24，运行 `node --test tests/random-review.test.cjs` 即可在不打开笔记库的情况下测试抽题和跳转逻辑。
 
 [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)

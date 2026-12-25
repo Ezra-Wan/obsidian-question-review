@@ -1,4 +1,4 @@
-const {Plugin,Menu,Modal,Notice,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,editorInfoField,editorLivePreviewField}=require("obsidian")
+const {Plugin,Component,Menu,Modal,Notice,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,editorInfoField,editorLivePreviewField}=require("obsidian")
 const colors=["var(--xr-first)","var(--xr-second)","var(--xr-third)"]
 const defaults={autoGroup:1,omitSections:"",omitFiles:"",first:"主组",second:"第二组"}
 const splitList=s=>String(s||"").split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)
@@ -533,7 +533,7 @@ class GroupDialog extends (Modal||class{}){
    p.commitGroup(deck,name,notes,selected)
    this.close()
   }
-  const ok=keyboardButton(actions,"mod-cta xr-save",deck?t("保存","Save"):t("创建","Create"),commit)
+  keyboardButton(actions,"mod-cta xr-save",deck?t("保存","Save"):t("创建","Create"),commit)
   let visible=[],chosen=false
   const update=()=>{
    const n=[...selected].reduce((sum,path)=>sum+(stats.get(path)?.n||0),0)
@@ -629,21 +629,23 @@ function getGuidePref(plugin,name){
  const key=guideKey(plugin,name)
  try{
   if(plugin.app.loadLocalStorage)return plugin.app.loadLocalStorage(key)
-  return JSON.parse(localStorage.getItem(plugin.app.vault.getName()+":"+key))
+  // Obsidian before 1.8.7 has no vault-scoped local storage API.
+  return JSON.parse(window.localStorage.getItem(plugin.app.vault.getName()+":"+key))
  }catch{return null}
 }
 function setGuidePref(plugin,name,value){
  const key=guideKey(plugin,name)
  try{
   if(plugin.app.saveLocalStorage)plugin.app.saveLocalStorage(key,value)
-  else localStorage.setItem(plugin.app.vault.getName()+":"+key,JSON.stringify(value))
+  else window.localStorage.setItem(plugin.app.vault.getName()+":"+key,JSON.stringify(value))
  }catch{/* In-memory preferences still work. */}
 }
 // Prefer the app's UI language. A locale is a better signal than a time zone.
 function resolveGuideLanguage(mode){
  if(mode==="zh"||mode==="en")return mode
- for(const read of [()=>getLanguage?.(),()=>globalThis.document?.documentElement?.lang,
-                     ()=>globalThis.navigator?.languages?.[0],()=>globalThis.navigator?.language]){
+ const host=typeof window==="undefined"?null:window.activeWindow||window
+ for(const read of [()=>getLanguage?.(),()=>host?.document.documentElement.lang,
+                     ()=>host?.navigator.languages?.[0],()=>host?.navigator.language]){
   try{
    const tag=read()?.trim().toLowerCase().replace(/_/g,"-")
    if(!tag||tag==="und"||!/^[a-z]{2,3}(?:-[a-z0-9]{1,8})*$/.test(tag))continue
@@ -674,7 +676,7 @@ function setupGuide(plugin){
   }
   render()
  })
- if(globalThis.window&&plugin.registerDomEvent)plugin.registerDomEvent(window,"languagechange",()=>{
+ if(typeof window!=="undefined"&&plugin.registerDomEvent)plugin.registerDomEvent(window,"languagechange",()=>{
   if(plugin.guideMode==="auto")setGuideMode(plugin,"auto",false)
  })
 }
@@ -1022,6 +1024,7 @@ function preferenceRow(root,title){
 preferenceSections.push({
  order:10,css:"xr-match-prefs",
  build(root,p,t,validate,saved,form){
+  const win=root.ownerDocument.defaultView
   const initial=matchingRules(p.s.options)
   let draft=initial,timer,pending=false,approvalVersion
   const changed=()=>JSON.stringify(initial)!==JSON.stringify(draft)
@@ -1073,7 +1076,7 @@ preferenceSections.push({
   warning.hidden=true
   confirm.onchange=validate
   function preview(){
-   clearTimeout(timer)
+   win.clearTimeout(timer)
    pending=false
    const empty=!draft.levels.length&&!draft.prefixes.length
    count.classList.toggle("xr-match-empty",empty)
@@ -1095,13 +1098,13 @@ preferenceSections.push({
   function update(delay=false){
    draft=matchingRules({levels:buttons.filter(b=>b.getAttribute("aria-pressed")==="true").map(b=>Number(b.dataset.level)),prefixes:splitList(prefixes.value)})
    confirm.checked=false
-   clearTimeout(timer)
+   win.clearTimeout(timer)
    if(!delay)return preview()
    warning.hidden=true
    pending=true
    count.textContent="…"
    validate()
-   timer=setTimeout(preview,135)
+   timer=win.setTimeout(preview,135)
   }
   function load(rules){
    for(const b of buttons)b.setAttribute("aria-pressed",String(rules.levels.includes(Number(b.dataset.level))))
@@ -1116,7 +1119,7 @@ preferenceSections.push({
    if(!warning.hidden&&saved.approved===p.version)confirm.checked=true
   }else load(initial)
   return {snapshot:()=>({rules:draft,text:prefixes.value,approved:confirm.checked?approvalVersion:null}),
-   valid,check:preview,changed,reindex:true,apply:patch=>{patch.matching=draft},dispose:()=>clearTimeout(timer)}
+   valid,check:preview,changed,reindex:true,apply:patch=>{patch.matching=draft},dispose:()=>win.clearTimeout(timer)}
  }
 })
 const lookDefaults={size:8.5,shape:"square",colors:[null,null,null]}
@@ -1557,6 +1560,14 @@ module.exports=class Study extends Plugin{
   for(const [label,icon,action] of items)
    menu.addItem(it=>it.setTitle(label).setIcon(icon).onClick(action))
  }
+ reviewDocuments(){
+  const docs=new Set([this.bar.ownerDocument])
+  this.app.workspace.iterateAllLeaves?.(leaf=>{
+   const doc=leaf.view?.containerEl?.ownerDocument
+   if(doc)docs.add(doc)
+  })
+  return docs
+ }
  registerChoices(w){
   this.targets=new WeakMap()
   this.sourceLines=new WeakMap()
@@ -1582,7 +1593,7 @@ module.exports=class Study extends Plugin{
    this.addChoices(menu,this.choices(c,c.entries.find(r=>r.line===line)))
   }))
   if(!Menu)return
-  this.registerDomEvent(document,"contextmenu",e=>{
+  const onContext=e=>{
    const t=e.target
    if(!t?.closest||t.closest("a,button,code,input,textarea")||t.ownerDocument.getSelection()?.toString())return
    const node=t.closest("h1,h2,h3,h4,h5,h6,.xr-qline")
@@ -1594,7 +1605,26 @@ module.exports=class Study extends Plugin{
    const menu=new Menu()
    this.addChoices(menu,options)
    menu.showAtMouseEvent(e)
-  },true)
+  }
+  const main=this.bar.ownerDocument
+  this.registerDomEvent(main,"contextmenu",onContext,true)
+  // Popouts have a separate document. Release each listener with its window.
+  const windows=new WeakMap()
+  const attach=win=>{
+   if(!win||win===main.defaultView||windows.has(win))return
+   const scope=this.addChild(new Component())
+   scope.registerDomEvent(win.document,"contextmenu",onContext,true)
+   windows.set(win,scope)
+  }
+  this.registerEvent(w.on("window-open",(_,win)=>attach(win)))
+  this.registerEvent(w.on("window-close",(_,win)=>{
+   const scope=windows.get(win)
+   if(scope){this.removeChild(scope);windows.delete(win)}
+  }))
+  // Restored popouts can appear while the workspace layout is loading.
+  w.onLayoutReady(()=>{
+   if(!this.dead)for(const doc of this.reviewDocuments())attach(doc.defaultView)
+  })
  }
  assign(path,folder,i){
   const key=folder?(path.endsWith("/")?path:path+"/"):path
@@ -1654,7 +1684,12 @@ module.exports=class Study extends Plugin{
   changed=this.remapRecords(remap)||changed
   if(changed)this.save(true);else this.reindex()
  }
- refresh(){clearTimeout(this.wait);this.wait=setTimeout(()=>this.loadNotes(),150)}
+ refresh(){
+  const win=this.bar.ownerDocument?.defaultView
+  if(!win||this.dead)return
+  win.clearTimeout(this.wait)
+  this.wait=win.setTimeout(()=>this.loadNotes(),150)
+ }
  index(f,list,old){
   const c=analyse(f,list,this.s,old)
   // A duplicate resolved by editing the note must not acquire an old checkmark on undo.
@@ -1723,7 +1758,10 @@ module.exports=class Study extends Plugin{
  group(c){return c.def}
  mark(q){return q.conflict?0:(this.s.marks[q.key]??0)}
  schedule(){
-  if(!this.dead&&!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=null;this.paint()})
+  if(!this.dead&&!this.frame)this.frame=this.bar.ownerDocument?.defaultView?.requestAnimationFrame?.(()=>{
+   this.frame=null
+   this.paint()
+  })
  }
  stats(cs){
   const qs=cs.flatMap(c=>c.qs).filter(q=>!this.skipped(q))
@@ -1932,7 +1970,7 @@ module.exports=class Study extends Plugin{
   const pending=this.s.pendingRules
   if(this.dead||!pending)return
   const t=localText(this),before=pending.before,current=matchingRules(this.s.options)
-  const banner=this.ruleBanner??=el(document.body,"xr-rule-banner",null,"section")
+  const banner=this.ruleBanner??=el(this.bar.ownerDocument.body,"xr-rule-banner",null,"section")
   banner.replaceChildren()
   banner.lang=this.guideLang
   banner.setAttribute("aria-label",t("题目识别规则","Question matching"))
@@ -2378,10 +2416,16 @@ module.exports=class Study extends Plugin{
   this.settingsTab?.hide()
   this.guideBlocks.clear()
   this.cancelTarget?.()
-  this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
-  document.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
-  document.querySelectorAll(".xr-qline").forEach(x=>x.replaceWith(...x.childNodes))
-  document.querySelectorAll(".xr-study").forEach(e=>e.classList.remove("xr-study"))
-  document.querySelectorAll(".xr-muted,.xr-dim,.xr-question").forEach(e=>e.classList.remove("xr-muted","xr-dim","xr-question"))
+  this.dead=true
+  const win=this.bar.ownerDocument?.defaultView
+  win?.clearTimeout(this.wait)
+  win?.cancelAnimationFrame?.(this.frame)
+  this.obs.disconnect()
+  for(const doc of this.reviewDocuments()){
+   doc.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
+   doc.querySelectorAll(".xr-qline").forEach(x=>x.replaceWith(...x.childNodes))
+   doc.querySelectorAll(".xr-study").forEach(e=>e.classList.remove("xr-study"))
+   doc.querySelectorAll(".xr-muted,.xr-dim,.xr-question").forEach(e=>e.classList.remove("xr-muted","xr-dim","xr-question"))
+  }
  }
 }

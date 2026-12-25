@@ -78,6 +78,6 @@ If something goes wrong, [open an issue](https://github.com/Ezra-Wan/obsidian-qu
 
 ## Development
 
-`main.js` is the source Obsidian loads. There’s no build step. Run `node --test tests/random-review.test.cjs` with Node.js 22.15+ or 24 to exercise the draw and navigation logic without a vault.
+`main.js` is the source Obsidian loads. There’s no build step. Obsidian supplies the CodeMirror modules used in Live Preview at runtime. Run `node --test tests/random-review.test.cjs` with Node.js 22.15+ or 24 to exercise the draw and navigation logic without a vault.
 
 [Change history](CHANGELOG.md) · [MIT license](LICENSE)

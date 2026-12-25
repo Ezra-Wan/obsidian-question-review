@@ -9,6 +9,7 @@
 - 阅读模式和实时预览会短暂标出目标。跳到已打开的笔记时复用原标签，重启后能唤醒后台标签。切走标签或题干有变动时，放弃过期的定位请求。
 - 可选标题级别、行首前缀、打卡大小、样式和三遍颜色。保存新规则后可以回到笔记查看，再确认保留或恢复。旧数据沿用原识别范围。
 - 中英文示例、界面语言和快捷键入口集中在背诵设置里。删除组时可以清除独有记录，其他组共用的记录保留。
+- 修复独立窗口中题目右键菜单失效，以及关闭插件后仍显示打卡方格的问题。
 - 修复识别规则产生重名时误清无关记录的情况。切换规则或重启后，未冲突的进度与免背设置仍在。
 
 ### English
@@ -18,6 +19,7 @@ The display name changed from 逐题背诵 to **Recall Rounds**. Keep the origin
 - Jump to a random question within one group or across all groups. Unseen questions come first. After that, each question with one check has twice the weight of one with two. A jump never records a review.
 - Reuse open tabs, including tabs restored after a restart, and locate the exact question in a folded section. Skipped, completed and ambiguous questions stay out of the draw.
 - Customize heading levels, prefixes and checkmarks. Try the matching rules in your notes before keeping them. Keep your settings and your progress when you restore previous rules.
+- Use the question menu in pop-out windows. Disabling the plugin now removes its controls from those windows too.
 - Open the English or Chinese example from Review settings. Delete a group with or without its exclusive review records. Keep progress for shared notes and unrelated questions when duplicates arise.
 
 ## 3.3.0-preview.3 · 公开试用
