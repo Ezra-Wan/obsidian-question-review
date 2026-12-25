@@ -463,9 +463,10 @@ function hideOffer(plugin){
 }
 function guideEntry(plugin,head){
  const zh=plugin.guideLang==="zh"
- const help=keyboardButton(head,"xr-guide-help","?",()=>plugin.openGuide())
- help.title=zh?"操作速查 · Quick guide":"Quick guide · 操作速查"
- help.setAttribute("aria-label",help.title)
+ const gear=keyboardButton(head,"xr-settings-open","⚙",()=>plugin.openPreferences())
+ gear.title=zh?"背诵设置":"Review settings"
+ gear.setAttribute("aria-label",gear.title)
+ if(setIcon){gear.textContent="";setIcon(gear,"settings-2");if(!gear.firstChild)gear.textContent="⚙"}
  if(plugin.offerGuide){
   // Retire this invitation on the next launch even if the user ignores it.
   if(!plugin.offerSeen){plugin.offerSeen=true;setGuidePref(plugin,"offered",true)}
@@ -473,7 +474,7 @@ function guideEntry(plugin,head){
   keyboardButton(line,"xr-guide-start",zh?"快速上手 →":"Quick start →",()=>plugin.openGuide())
   keyboardButton(line,"xr-guide-skip",zh?"全部跳过":"Skip all",()=>{
    hideOffer(plugin)
-   head.ownerDocument.querySelector(".xr-guide-help")?.focus({preventScroll:true})
+   head.ownerDocument.querySelector(".xr-settings-open")?.focus({preventScroll:true})
   })
  }
 }
@@ -677,11 +678,89 @@ class StudyGuide extends (Modal||class{}){
  }
 }
 
+// Each section owns a draft. Only a validated Save applies it to this vault.
+const preferenceSections=[]
+function preferenceHeader(root,title,resetClass,reset,translate){
+ const head=el(root,"xr-pref-head")
+ el(head,"",title,"h3")
+ const button=keyboardButton(head,"xr-pref-reset "+resetClass,translate("恢复默认","Reset"),reset)
+ button.setAttribute("aria-label",title+" · "+button.textContent)
+}
+function preferenceRow(root,title){
+ const row=el(root,"xr-pref-row")
+ el(row,"xr-pref-label",title,"span")
+ return el(row,"xr-pref-control")
+}
+class ReviewPreferences extends (Modal||class{}){
+ constructor(p){super(p.app);this.p=p}
+ onOpen(){
+  const p=this.p,root=this.contentEl
+  const t=(zh,en)=>p.guideLang==="zh"?zh:en
+  this.modalEl.classList.add("xr-modal","xr-prefs-modal")
+  this.modalEl.lang=p.guideLang
+  root.classList.add("xr-prefs")
+  this.setTitle(t("背诵设置","Review settings"))
+  const help=keyboardButton(this.titleEl,"xr-guide-help",t("操作速查","Quick guide"),()=>{
+   this.guide=new StudyGuide(p)
+   this.guide.open()
+  })
+  const icon=el(help,"xr-guide-icon","?","span")
+  icon.setAttribute("aria-hidden","true")
+  help.prepend(icon)
+  const body=el(root,"xr-pref-body")
+  const footer=el(root,"xr-pref-foot")
+  const message=el(footer,"xr-pref-error",null,"span")
+  message.setAttribute("role","alert")
+  keyboardButton(footer,"xr-prefs-cancel",t("取消","Cancel"),()=>this.close())
+  const save=keyboardButton(footer,"xr-prefs-save mod-cta",t("保存","Save"),()=>this.submit())
+  const parts=this.parts=[]
+  const validate=()=>{save.disabled=!!this.busy||parts.some(part=>!part.valid())}
+  this.saveButton=save
+  this.validate=validate
+  this.message=message
+  for(const section of [...preferenceSections].sort((a,b)=>a.order-b.order)){
+   const host=el(body,"xr-pref-section "+section.css,null,"section")
+   parts.push(section.build(host,p,t,validate))
+  }
+  validate()
+ }
+ async submit(){
+  if(this.busy||this.closed)return
+  for(const part of this.parts)part.check?.()
+  this.validate()
+  if(this.saveButton.disabled)return
+  this.busy=true
+  this.validate()
+  try{
+   const changes=this.parts.filter(part=>part.changed())
+   for(const part of changes)part.apply?.()
+   const update=changes.find(part=>part.reindex)
+   if(update)await update.reindex()
+   else if(changes.length||this.p.error)this.p.save()
+   await this.p.queue
+   if(this.p.error)throw Error("save")
+   if(!this.closed)this.close()
+  }catch{
+   this.message.textContent=this.p.guideLang==="zh"?"保存失败，请重试":"Unable to save. Try again."
+   this.busy=false
+   this.validate()
+  }
+ }
+ onClose(){
+  this.closed=true
+  for(const part of this.parts||[])part.dispose?.()
+  if(this.guide&&!this.guide.closed)this.guide.close()
+  if(this.p.dialog===this)this.p.dialog=null
+  this.contentEl.replaceChildren()
+ }
+}
+
 class Options extends (PluginSettingTab||class{}){
  constructor(app,plugin){super(app,plugin);this.p=plugin}
  display(){
   const p=this.p,o=p.s.options,root=this.containerEl
   root.empty()
+  new Setting(root).setName("背诵设置").addButton(b=>b.setButtonText("打开设置").onClick(()=>p.openPreferences()))
   const update=(k,v)=>{o[k]=v;p.save(true)}
   new Setting(root).setName("自动加入").addDropdown(d=>d.addOptions(Object.fromEntries([[0,"手动加入"],...p.s.decks.map(g=>[g.id,g.name])])).setValue(String(o.autoGroup)).onChange(v=>update("autoGroup",Number(v))))
   for(const [k,title,hint] of [["omitSections","跳过的小节","标题及下属内容均不统计。多个标题用逗号隔开。"],["omitFiles","忽略的文件名关键词","多个关键词用逗号隔开。"]]){
@@ -992,6 +1071,12 @@ module.exports=class Study extends Plugin{
  }
  quickGroup(){this.showGroup("pick",null,this.activeItem())}
  editGroup(deck=null,seed=null){this.showGroup("edit",deck,seed)}
+ openPreferences(){
+  if(this.dialog)return
+  hideOffer(this)
+  this.dialog=new ReviewPreferences(this)
+  this.dialog.open()
+ }
  openGuide(){
   if(this.dialog)return
   hideOffer(this)
@@ -1006,6 +1091,7 @@ module.exports=class Study extends Plugin{
    if(keys)command.hotkeys=keys.map(k=>({...k,modifiers:[...k.modifiers]}))
    this.addCommand(command)
   })
+  this.addCommand({id:"review-settings",name:"背诵设置 / Review settings",callback:()=>this.openPreferences()})
   this.addCommand({id:"quick-guide",name:"操作速查 / Quick guide",callback:()=>this.openGuide()})
   this.groupCommands=new Map()
   this.refreshCommands()
