@@ -10,3 +10,8 @@
 !/versions.json
 !/tests/
 !/tests/random-review.test.cjs
+!/LICENSE
+!/README.zh-CN.md
+!/images/
+!/images/review-en.png
+!/images/review-zh.png

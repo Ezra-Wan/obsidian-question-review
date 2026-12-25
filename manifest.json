@@ -1,9 +1,9 @@
 {
   "id": "xigai-mirror",
-  "name": "逐题背诵",
-  "version": "3.3.0-preview.3",
+  "name": "Recall Rounds",
+  "version": "3.3.0",
   "minAppVersion": "1.7.2",
   "isDesktopOnly": true,
-  "description": "在笔记中逐题打卡、分组复习，支持自定义识别规则、快捷键和中英文示例。",
+  "description": "Practice active recall in your Markdown notes. Check off questions, track review progress by group, and jump to a random question you haven't studied yet or need to revisit.",
   "author": "Ezra-Wan"
 }

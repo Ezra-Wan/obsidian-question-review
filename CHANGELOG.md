@@ -1,5 +1,25 @@
 # 更新记录
 
+## 3.3.0 · Recall Rounds · 2026-12-25
+
+「逐题背诵」更名为 **Recall Rounds（逐轮复习）**。沿用原来的插件 ID、数据目录和命令 ID。升级时只替换 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json`。
+
+- 新增「随机跳题」。在组名旁点交叉箭头只抽这个组，通过命令面板或自定义快捷键可以从所有组抽题。跨组重复的笔记只计一次。
+- 零勾题先抽完，再按一勾题和二勾题每题 2∶1 的权重抽取。同轮有其他题时避免连抽同一道。三勾、免背和重名冲突题不参与。跳转不会替你打勾。
+- 阅读模式和实时预览会短暂标出目标。跳到已打开的笔记时复用原标签，重启后能唤醒后台标签。切走标签或题干有变动时，放弃过期的定位请求。
+- 可选标题级别、行首前缀、打卡大小、样式和三遍颜色。保存新规则后可以回到笔记查看，再确认保留或恢复。旧数据沿用原识别范围。
+- 中英文示例、界面语言和快捷键入口集中在背诵设置里。删除组时可以清除独有记录，其他组共用的记录保留。
+- 修复识别规则产生重名时误清无关记录的情况。切换规则或重启后，未冲突的进度与免背设置仍在。
+
+### English
+
+The display name changed from 逐题背诵 to **Recall Rounds**. Keep the original folder and `data.json` when upgrading.
+
+- Jump to a random question within one group or across all groups. Unseen questions come first. After that, each question with one check has twice the weight of one with two. A jump never records a review.
+- Reuse open tabs, including tabs restored after a restart, and locate the exact question in a folded section. Skipped, completed and ambiguous questions stay out of the draw.
+- Customize heading levels, prefixes and checkmarks. Try the matching rules in your notes before keeping them. Keep your settings and your progress when you restore previous rules.
+- Open the English or Chinese example from Review settings. Delete a group with or without its exclusive review records. Keep progress for shared notes and unrelated questions when duplicates arise.
+
 ## 3.3.0-preview.3 · 公开试用
 
 - 修复同一小节出现重名时，更长前缀可能导致未重名题目的打卡和免背记录丢失的问题。
