@@ -590,8 +590,39 @@ const guideCommands=[
  {id:"new-group",name:"新建背诵组",en:"Create a group",run:p=>p.editGroup(null,p.activeItem())},
  {id:"manage-groups",name:"管理背诵组",en:"Manage groups",run:p=>p.showGroup("pick",null,null)},
  {id:"review-settings",name:"背诵设置",en:"Review settings",run:p=>p.openPreferences()},
- {id:"quick-guide",name:"操作速查 · 打开太空示例",en:"Quick guide · Open Space example",run:p=>p.showSpaceDemo()}
+ {id:"quick-guide",name:"操作速查 · 打开太空示例",en:"Quick guide · Open Space example",run:p=>p.showSpaceDemo()},
+ {id:"random-review",name:"随机跳题",en:"Jump to a random question",run:p=>p.randomReview()}
 ]
+// Each indexed note contributes once, even when it belongs to several groups.
+// Finish the first pass before mixing later rounds. A one-check question has
+// two chances for each chance of a two-check question. No schedule is stored.
+function pickReview(plugin,groupId=null,random=Math.random){
+ const groups=new Set(plugin.s.decks.map(g=>g.id))
+ const buckets=[[],[],[]]
+ let conflicts=0,completed=0,pending=false
+ for(const note of plugin.items){
+  if(!note.def||note.blocked||!note.members.some(id=>groups.has(id)&&(groupId==null||groupId===id)))continue
+  if(plugin.raw.get(note.path)?.list.pending){pending=true;continue}
+  for(const q of note.qs){
+   if(plugin.skipped(q))continue
+   if(q.conflict){conflicts++;continue}
+   const round=plugin.mark(q)
+   if(round>=3){completed++;continue}
+   buckets[round]?.push(q)
+  }
+ }
+ const [fresh,once,twice]=buckets
+ // Choose a round before avoiding a repeat. Otherwise a deck with one
+ // question in each round would always alternate, losing the preference.
+ if(!fresh.length&&pending)return {pending}
+ if(!fresh.length&&!once.length&&!twice.length)return {conflicts,completed}
+ const round=fresh.length?fresh:random()*(2*once.length+twice.length)<2*once.length?once:twice
+ if(round.length>1&&plugin.lastReviewKey){
+  const previous=round.findIndex(q=>q.key===plugin.lastReviewKey)
+  if(previous>=0)round.splice(previous,1)
+ }
+ return {question:round[Math.floor(random()*round.length)]}
+}
 const nextRound=(current,goal)=>current===goal?goal-1:goal
 const guideKey=(plugin,name)=>(plugin.manifest?.id||"xigai-mirror")+":guide:"+name
 function getGuidePref(plugin,name){
@@ -769,6 +800,17 @@ function renderDemoGuide(root,plugin,exampleLang){
  })
  updatePractice()
 
+ const jump=topic("下一道背哪题？","What should I review next?")
+ paragraph(jump,t(
+  "在左侧背诵组旁点击交叉箭头，就能在这一组里随机抽一道题。想把所有组混在一起，打开命令面板，搜索「随机跳题」。同一篇笔记加进两个组，也只算一次。",
+  "Click the shuffle icon next to a group in the sidebar to draw a question from that group. To mix all your groups, run Jump to a random question from the command palette. A note in two groups still gets counted just once."))
+ paragraph(jump,t(
+  "先抽还没打过勾的题。等每道题都背过一遍，抽到一勾题的机会比二勾题大。三勾题、免背题和重名冲突题都会跳过。跳转只带你找到题目，想好答案后再自己打勾。",
+  "You’ll see questions with no checks first. Once you’ve covered them all, questions with one check come up more often than those with two. Questions with three checks, skipped questions and unresolved duplicates stay out of the draw. You decide when to add a checkmark."))
+ paragraph(jump,t(
+  "想用键盘抽题？在「背诵设置 → 自定义快捷键」里选「随机跳题」，点「配置」，再按你习惯的组合键。",
+  "Prefer the keyboard? In Review settings, select Jump to a random question under Customize hotkeys. Click Configure, then assign a shortcut in Obsidian."))
+
  const match=topic("为什么五道题里只有三道题可以打卡？","Why do only three of the five questions have checkboxes?")
  paragraph(match,t(
   "现在回到开头的疑问。插件怎么知道笔记里哪一行是题目呢？默认情况下，它会识别下面两种写法。",
@@ -835,6 +877,7 @@ function renderDemoGuide(root,plugin,exampleLang){
    el(row,"",shortcut,"kbd")
    if(then){row.append(" → ");el(row,"",then,"kbd")}
   }
+  hint(t("随机跳题","Jump to a random question"),bindings["random-review"][0])
   hint(t("新建背诵组","Create a group"),create||pick,create?null:"C")
   hint(t("加入或移出当前笔记","Add or remove this note"),pick,"1–9")
  })
@@ -1656,6 +1699,7 @@ module.exports=class Study extends Plugin{
    }))
   }
   if(this.dead||this.seq!==seq)return
+  this.indexed=true
   this.reindex()
  }
  reindex(){
@@ -1774,6 +1818,97 @@ module.exports=class Study extends Plugin{
  }
  quickGroup(){this.showGroup("pick",null,this.activeItem())}
  editGroup(deck=null,seed=null){this.showGroup("edit",deck,seed)}
+ async randomReview(groupId=null){
+  if(this.dead||this.jumping)return
+  const t=localText(this)
+  const tell=(zh,en)=>{if(!this.dead&&Notice)new Notice(t(zh,en))}
+  const wait=()=>tell("正在整理题目，请稍后再试。","Questions are still being indexed. Try again in a moment.")
+  if(!this.indexed)return wait()
+  const {question:q,pending,conflicts,completed}=pickReview(this,groupId)
+  if(!q){
+   if(pending)return wait()
+   if(conflicts)return tell("剩下的题目有重名，请先修改重复的题干。","Only duplicate questions remain. Give them distinct titles first.")
+   if(completed)return tell("这个范围里的题都已背完三遍。","All questions in this selection have three checkmarks.")
+   return tell("没有可抽的题。请检查背诵组和免背设置。","No questions to draw. Check your groups and skipped questions.")
+  }
+  this.jumping=true
+  try{
+   const {workspace:w,vault}=this.app
+   const active=w.getMostRecentLeaf(),origin=active?.view.file
+   const file=vault.getAbstractFileByPath(q.path)
+   const current=()=>this.valid(q)&&!this.raw.get(q.path)?.list.pending&&
+    file?.path===q.path&&vault.getAbstractFileByPath(q.path)===file&&
+    (groupId==null||this.idx.get(q.path).members.includes(groupId))&&!this.skipped(q)&&this.mark(q)<3
+   // Don't send a recently edited note to an obsolete line or create a missing file.
+   if(!current()||revision(await vault.cachedRead(file))!==q.rev||!current()){
+    if(!this.dead)this.refresh()
+    return wait()
+   }
+   // Don't take over a different tab the user switched to during the read.
+   if(active!==w.getMostRecentLeaf()||active?.view.file!==origin)return
+   const matches=l=>l.view.file===file||(l.isDeferred&&l.getViewState().state?.file===file.path)
+   const open=origin===file&&active.view.getViewType()==="markdown"?active:w.getLeavesOfType("markdown").find(matches)
+   const leaf=open||w.getLeaf(false)
+   if(open){
+    // A restored background tab can have its file path but no Markdown view yet.
+    if(leaf.isDeferred){
+     await leaf.loadIfDeferred()
+     if(!current()||active!==w.getMostRecentLeaf()||active?.view.file!==origin)return
+    }
+    await w.revealLeaf(leaf)
+   }else{
+    const {mode,source}=active?.getViewState().state||{}
+    await leaf.openFile(file,{active:true,...(mode==="preview"||mode==="source"?{state:{mode,source}}:{})})
+   }
+   const view=leaf.view
+   if(!current()||view.file!==file||revision(view.getViewData())!==q.rev)return wait()
+   w.setActiveLeaf(leaf,{focus:true})
+   view.setEphemeralState({line:q.line,focus:true})
+   if(view.getMode()==="source"){
+    const at={line:q.line,ch:0}
+    view.editor.setCursor(at)
+    view.editor.scrollIntoView({from:at,to:at},true)
+   }
+   this.lastReviewKey=q.key
+   this.showReviewTarget(leaf,q)
+   return q
+  }catch{
+   tell("没能打开这道题，请检查笔记是否仍在库中。","Couldn’t open this question. Check that the note is still available.")
+  }finally{this.jumping=false}
+ }
+ showReviewTarget(leaf,q){
+  this.cancelTarget?.()
+  const root=leaf.view.contentEl
+  if(!root||leaf.view.getMode()==="source"&&leaf.getViewState().state?.source)return
+  // Reading view lazily renders sections. Use the indexed line, not the first
+  // heading with matching text. A paragraph can contain several Q: prompts.
+  const win=root.ownerDocument.defaultView
+  let timer,frame,target
+  const cancel=()=>{
+   win.clearTimeout(timer)
+   win.cancelAnimationFrame(frame)
+   target?.classList.remove("xr-jump-target")
+   this.cancelTarget=null
+  }
+  this.cancelTarget=cancel
+  timer=win.setTimeout(cancel,1800)
+  const find=()=>{
+   if(this.dead||this.idx.get(q.path)?.rev!==q.rev||leaf.view.file?.path!==q.path||
+      this.app.workspace.getMostRecentLeaf()!==leaf)return cancel()
+   const reading=leaf.view.getMode()==="preview"
+   const selector=reading?".markdown-preview-view .xr-question":".markdown-source-view .cm-active.xr-question"
+   target=Array.from(root.querySelectorAll(selector)).find(node=>{
+    if(!node.getClientRects().length)return false
+    if(!reading)return leaf.view.editor.getCursor().line===q.line
+    const row=this.targets.get(node)?.row
+    return row?.key===q.key&&row.line===q.line&&row.rev===q.rev
+   })
+   if(!target){frame=win.requestAnimationFrame(find);return}
+   if(reading)target.scrollIntoView({block:"center",inline:"nearest",behavior:"instant"})
+   target.classList.add("xr-jump-target")
+  }
+  frame=win.requestAnimationFrame(find)
+ }
  async openSpaceDemo(){
   const {vault,workspace}=this.app
   const {name,text}=spaceExample(this.guideLang)
@@ -1874,7 +2009,8 @@ module.exports=class Study extends Plugin{
     return
    }
   }catch{/* The plugin tab remains accessible from Obsidian settings. */}
-  if(Notice)new Notice(localText(this)("请在 Obsidian 设置中选择「逐题背诵」。","Open Obsidian Settings and select 逐题背诵 under Community plugins."))
+  const name=this.manifest.name
+  if(Notice)new Notice(localText(this)("请在 Obsidian 设置中选择「"+name+"」。","Open Obsidian Settings and select "+name+" under Community plugins."))
  }
  async showSpaceDemo(){
   if(this.openingDemo)return
@@ -2054,7 +2190,8 @@ module.exports=class Study extends Plugin{
  panel(p,deck){
   const cs=this.items.filter(c=>c.members.includes(deck.id))
   const {n,d,rounds}=this.stats(cs)
-  const box=keyboardButton(p,"xr-block","",()=>this.editGroup(deck))
+  const pair=el(p,"xr-deck-pair")
+  const box=keyboardButton(pair,"xr-block","",()=>this.editGroup(deck))
   const zh=this.guideLang==="zh"
   box.title=zh?"管理「"+deck.name+"」 · "+cs.length+" 章 · 剩 "+(n-d)+" 题":
    "Manage "+deck.name+" · "+cs.length+" notes · "+(n-d)+" left"
@@ -2063,6 +2200,10 @@ module.exports=class Study extends Plugin{
   el(row,"xr-title",deck.name,"span")
   el(row,"xr-count",d+" / "+n+"　"+(n?Math.round(d/n*100):0)+"%","span")
   el(row,"xr-manage",zh?"管理":"Manage","span")
+  const shuffle=keyboardButton(pair,"xr-shuffle","⇄",()=>this.randomReview(deck.id))
+  shuffle.title=zh?"在「"+deck.name+"」中随机跳题":"Jump to a random question in "+deck.name
+  shuffle.setAttribute("aria-label",shuffle.title)
+  if(setIcon){shuffle.textContent="";setIcon(shuffle,"shuffle");if(!shuffle.firstChild)shuffle.textContent="⇄"}
   const track=el(box,"xr-track",null,"span")
   styleChecks(track,this.s.options.appearance)
   rounds.forEach((a,j)=>{
@@ -2236,6 +2377,7 @@ module.exports=class Study extends Plugin{
   this.ruleBanner?.remove()
   this.settingsTab?.hide()
   this.guideBlocks.clear()
+  this.cancelTarget?.()
   this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
   document.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
   document.querySelectorAll(".xr-qline").forEach(x=>x.replaceWith(...x.childNodes))
