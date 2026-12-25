@@ -213,8 +213,19 @@ function analyse(file,list,s,old=legacyByFile(s)){
  // Only consider stale keys in an affected scope. Never touch a distinct live title.
  if(!list.pending&&conflicts.size){
   const prefix="["+JSON.stringify(path)+',"q",'
+  // A longer prefix can hide an existing binding without any edit to the note.
+  // Keep the old format dormant, without giving its checks to the new format.
+  const shadowed=new Set()
+  for(const row of entries){
+   if(row.level||!row.base||row.conflict)continue
+   const [,,parent,,selected]=JSON.parse(row.base)
+   for(const token of rules.prefixes){
+    if(token===selected||!selected.startsWith(token))continue
+    shadowed.add(JSON.stringify([path,"q",parent,canon(row.title,token),token]))
+   }
+  }
   for(const field of ["marks","skip"])for(const key of Object.keys(s[field]||{})){
-   if(bindings.has(key)||!key.startsWith(prefix))continue
+   if(bindings.has(key)||shadowed.has(key)||!key.startsWith(prefix))continue
    let scope,format
    try{
     const parts=JSON.parse(key)
@@ -361,6 +372,9 @@ function btn(p,t,title,fn){
 const groupIds=v=>Array.isArray(v)?[...new Set(v.filter(id=>Number.isInteger(id)&&id>0))]:Number.isInteger(v)&&v>0?[v]:[]
 const compact=ids=>ids.length>1?ids:ids[0]||0
 const localText=plugin=>(zh,en)=>plugin.guideLang==="en"?en:zh
+function indexPendingMessage(plugin){
+ return localText(plugin)("还有笔记未完成索引。修改已保留，请稍后重试。","Some notes are still being indexed. Your changes are intact. Please try again shortly.")
+}
 function setupGroups(state){
  if(!Array.isArray(state.decks)){
   const assigned=new Set([state.options.autoGroup,...Object.values(state.groups),...Object.values(state.folders)].flatMap(groupIds))
@@ -1306,9 +1320,10 @@ class Options extends (PluginSettingTab||class{}){
     if(settings?.activeTab===this)settings.close()
     this.p.showRuleBanner()
    }else if(this.parts)this.render()
-  }catch{
+  }catch(error){
    this.busy=false
-   const failure=localText(this.p)("保存失败，请重试","Couldn’t save. Try again.")
+   const failure=error?.code==="INDEX_PENDING"?indexPendingMessage(this.p):
+    localText(this.p)("保存失败，请重试","Couldn’t save. Try again.")
    if(!this.parts){if(Notice)new Notice(failure);return}
    this.validate()
    this.message.textContent=failure
@@ -1677,6 +1692,16 @@ module.exports=class Study extends Plugin{
   const version=this.version
   const write=this.queue.then(async()=>{
    if(this.dead||version!==this.version)throw Error("Review state changed")
+   // A partial scan cannot predict collisions or retain the records needed for undo.
+   if(patch.matching){
+    const files=this.app.vault.getMarkdownFiles()
+    const incomplete=files.some(file=>{
+     const cached=this.raw.get(file.path)
+     if(!cached||cached.stamp!==this.stamp(file))return true
+     return cached.list.pending&&rematch(cached.list,{...this.s.options,...patch}).length>0
+    })
+    if(incomplete)throw Object.assign(Error("Index pending"),{code:"INDEX_PENDING"})
+   }
    const draft=JSON.parse(JSON.stringify(this.s))
    const prior=this.s.pendingRules
    if(review==="start"&&prior)throw Error("Unresolved rule change")
@@ -1830,10 +1855,11 @@ module.exports=class Study extends Plugin{
     banner.remove()
     this.ruleBanner=null
     this.settingsTab?.refreshRules()
-   }catch{
+   }catch(error){
     if(!this.dead&&this.s.pendingRules){
      this.showRuleBanner(action)
-     el(banner.querySelector(".xr-rule-body"),"xr-pref-error",t("未能完成操作，请检查当前状态后重试。","Couldn’t complete that change. Check the current rules and try again."))
+     el(banner.querySelector(".xr-rule-body"),"xr-pref-error",error?.code==="INDEX_PENDING"?indexPendingMessage(this):
+      t("未能完成操作，请检查当前状态后重试。","Couldn’t complete that change. Check the current rules and try again."))
     }
    }
   })
