@@ -2,9 +2,21 @@
 
 在 Obsidian 笔记里折叠答案、逐题打卡，按小节、文档和背诵组查看复习进度。适合用长答案自测，复习顺序和次数由自己决定。
 
-## 3.3.0-preview.2 · 本地预览
+## 公开试用版 · Public preview
 
-启用插件后可以直接使用。点击左侧「背诵组」旁的设置按钮，会跳到 Obsidian 设置里的「逐题背诵」页面。
+**[下载 3.3.0-preview.3 安装包 · Download ZIP](https://github.com/Ezra-Wan/obsidian-question-review/releases/download/3.3.0-preview.3/obsidian-question-review-3.3.0-preview.3.zip)** · [试用版说明 · Release notes](https://github.com/Ezra-Wan/obsidian-question-review/releases/tag/3.3.0-preview.3) · [稳定版 3.2.0 · Stable](https://github.com/Ezra-Wan/obsidian-question-review/releases/tag/3.2.0)
+
+在 Obsidian 桌面版中，把解压得到的 `xigai-mirror` 文件夹放进测试库的 `.obsidian/plugins/`，重新加载后在「第三方插件」中启用「逐题背诵」。点击「背诵组」旁的设置图标，选择「操作速查」打开《太空》，即可试用打卡、分组和恢复识别规则。已有用户升级前请备份整个插件目录，停用插件后只替换 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json`。
+
+**第一次试用建议用测试库。** 默认会读取当前库的 Markdown 笔记，将三级标题以及以 `Q:`、`Q：` 开头的题目计入主组。普通章节标题也可能被识别。若只想复习指定笔记，请打开「背诵设置 → 背诵范围」，将「自动加入」改为「手动加入」并保存，再把笔记加到组里。这个选项控制统计范围，插件仍会在本地索引笔记。
+
+**隐私与反馈**　插件在本地处理笔记，不向外部服务器发送内容。进度文件 `data.json` 中可能包含笔记路径、标题和题干。提交 [Issue](https://github.com/Ezra-Wan/obsidian-question-review/issues) 时请用自行编写的示例复现，附上系统、Obsidian 版本和操作步骤，勿上传整个库或进度文件。
+
+**Try it on desktop**　Extract the ZIP and put the `xigai-mirror` folder in a test vault’s `.obsidian/plugins/` directory. Reload Obsidian and enable **逐题背诵** under Community plugins. Click the settings icon beside **Review groups**, then **Quick guide** to open the Space example. If you’re upgrading, back up the plugin folder and disable the plugin first. Replace only `main.js`, `manifest.json` and `styles.css`. Keep your existing `data.json`.
+
+**Which notes are included?** The plugin indexes Markdown files in this vault locally. By default, it counts H3 headings and questions beginning with `Q:` or `Q：`, so ordinary headings may appear in your totals. To choose notes yourself, change **Default review group** to **Add manually** under **Review scope**, save, and add the notes you want to a group. This changes what counts toward your progress. Indexing still covers the vault.
+
+**Privacy and feedback**　The plugin does not send notes to an external server. Local progress records can contain file paths, headings and question text. When [reporting a problem](https://github.com/Ezra-Wan/obsidian-question-review/issues), include your operating system, Obsidian version and steps to reproduce it using sample text. Please keep your vault and `data.json` private.
 
 ## 试用太空示例
 
@@ -26,24 +38,6 @@
 **Try the Space example**　Choose **Review settings → Quick guide**, or run **Open Space example** from the command palette. The first time you open it, the plugin creates an editable note in your vault. Try the practice boxes to experiment without saving. Checkmarks next to the actual questions count toward your progress. Follow the steps below the five questions to enable H4 and add `Question:` to your prefixes.
 
 **Language and hotkeys**　Open **Review settings** to switch languages. Choose **Auto** to follow Obsidian’s language, with the system language as a fallback. Under **Customize hotkeys**, select an action and click **Configure** to assign the shortcut in Obsidian.
-
-## 安装预览版
-
-1. 先在测试库试用。升级已有安装时，关闭插件并备份整个 `.obsidian/plugins/xigai-mirror/` 目录。
-2. 将压缩包里的 `xigai-mirror` 文件夹放进测试库的 `.obsidian/plugins/` 目录。已有安装只替换 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json`。
-3. 在 Obsidian 的「第三方插件」里启用「逐题背诵」。需要练习时，可以在命令面板运行「打开太空示例」。
-
-预览版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请一并恢复升级前备份的程序文件和 `data.json`。
-
-## 安装稳定版
-
-适用于 Obsidian 桌面版，最低版本为 1.7.2。
-
-1. 从 [Releases](https://github.com/Ezra-Wan/obsidian-question-review/releases) 下载同一版本的 `main.js`、`manifest.json` 和 `styles.css`。
-2. 在目标仓库的 `.obsidian/plugins/xigai-mirror/` 目录中放入这三个文件。
-3. 重新加载 Obsidian，在「设置 → 第三方插件」中启用「逐题背诵」。
-
-升级前请先备份插件目录，关闭插件后仅替换上述三个文件。保留原有的 `data.json`，以便沿用分组、免背设置和复习进度。
 
 ## 写题与复习
 
@@ -117,3 +111,9 @@ Q\: 这行展示写法，不计入进度。
 ## 版本
 
 仓库名为 `obsidian-question-review`，插件 ID 沿用 `xigai-mirror`，方便已有用户升级。稳定版标签与 `manifest.json` 中的版本号一致。详见 [更新记录](CHANGELOG.md)。
+
+## TODO
+
+- [ ] 可选的「随机跳到未打满三勾的题目」命令。通过 Obsidian 自行绑定快捷键，每次从当前复习范围中随机选一道尚未打满三勾的题，跳过免背和重名冲突题。零勾、一勾和两勾的机会相同。跳转不会自动打卡。
+
+  Optional random jump command with a user-assigned hotkey. Pick an eligible question with fewer than three checks in the current review scope. Give every eligible question the same chance, skip excluded questions and unresolved duplicates, and leave the review count unchanged.
