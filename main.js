@@ -200,8 +200,8 @@ function addEditor(plugin){
  const {StateEffect}=require("@codemirror/state")
  const update=StateEffect.define()
  class Boxes extends WidgetType{
-  constructor(q){super();this.q=q;this.k=plugin.mark(q);this.off=plugin.skipped(q);this.mode=plugin.overall(q)}
-  eq(b){return this.mode===b.mode&&this.q.rev===b.q.rev&&this.q.key===b.q.key&&this.k===b.k&&this.off===b.off}
+  constructor(q){super();this.q=q;this.k=plugin.mark(q);this.off=plugin.skipped(q);this.mode=plugin.overall(q);this.look=plugin.s.options.appearance}
+  eq(b){return this.look===b.look&&this.mode===b.mode&&this.q.rev===b.q.rev&&this.q.key===b.q.key&&this.k===b.k&&this.off===b.off}
   toDOM(view){
    const box=view.dom.ownerDocument.createElement("span");box.className="xr-inline"
    plugin.controls(box,this.q,view);return box
@@ -599,7 +599,7 @@ class StudyGuide extends (Modal||class{}){
   this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
    t("点右下角的分组按钮，再点组名。一篇笔记可加入多个组，打卡记录共用。","Open the group picker at the bottom right and choose a group. Progress is shared across groups."))
   const practice=guideRow(root,"square-check",t("打卡与撤销","Mark a review or undo it"),
-   t("点题末第一格就算完成。再点最右边已勾选的方格，撤销一次。","Check the first box beside a question to mark it done. Click the last checked box to undo one review."))
+   t("点题末第一个标记就算完成。再点最右边的对勾，撤销一次。","Click the first mark beside a question to finish it. Click the last checkmark to undo one review."))
   this.practice(practice.main,zh)
   guideRow(root,"circle-minus",t("跳过一道题或一节","Skip a question or section"),
    t("右键点题目或二级标题，选择免背。再次右键可重新纳入。","Right-click a question or level-2 heading to exclude it. Right-click again to include it."))
@@ -610,6 +610,7 @@ class StudyGuide extends (Modal||class{}){
   const sample=el(main,"xr-h-demo")
   el(sample,"xr-h-example",zh?"试一试 · 不计入进度":"Try it · not saved","span")
   const buttons=el(sample,"xr-ctrl",null,"span")
+  styleChecks(buttons,this.p.s.options.appearance)
   const outcome=el(sample,"xr-h-out",null,"span")
   outcome.setAttribute("aria-live","polite")
   const redraw=()=>{
@@ -753,6 +754,110 @@ class ReviewPreferences extends (Modal||class{}){
   this.contentEl.replaceChildren()
  }
 }
+
+const lookDefaults={size:8.5,shape:"square",colors:[null,null,null]}
+function checkmarkLook(value){
+ const size=Number(value?.size)
+ return {
+  size:Number.isFinite(size)&&size>=8&&size<=24?Math.round(size*2)/2:lookDefaults.size,
+  shape:["square","circle","tick"].includes(value?.shape)?value.shape:lookDefaults.shape,
+  colors:colors.map((_,i)=>{
+   const hex=value?.colors?.[i]
+   return typeof hex==="string"&&/^#[0-9a-f]{6}$/i.test(hex)?hex.toLowerCase():null
+  })
+ }
+}
+function checkmarkInk(hex){
+ const channels=hex.slice(1).match(/../g).map(pair=>{
+  const v=parseInt(pair,16)/255
+  return v<=.04045?v/12.92:((v+.055)/1.055)**2.4
+ })
+ return .2126*channels[0]+.7152*channels[1]+.0722*channels[2]>.179?"#000000":"#ffffff"
+}
+const roundNames=["first","second","third"]
+function styleChecks(node,value){
+ const look=checkmarkLook(value)
+ node.setAttribute("data-shape",look.shape)
+ node.style.setProperty("--xr-size",look.size+"px")
+ for(const [i,name] of roundNames.entries()){
+  const key="--xr-"+name,hex=look.colors[i]
+  if(hex){
+   node.style.setProperty(key,hex)
+   node.style.setProperty(key+"-ink",checkmarkInk(hex))
+  }else{
+   node.style.removeProperty?.(key)
+   node.style.removeProperty?.(key+"-ink")
+  }
+ }
+}
+preferenceSections.push({
+ order:20,css:"xr-look-prefs",
+ build(root,p,t,validate){
+  const original=checkmarkLook(p.s.options.appearance)
+  let draft=checkmarkLook(original),round=3
+  preferenceHeader(root,t("打卡外观","Checkmarks"),"xr-look-reset",()=>{
+   draft=checkmarkLook(lookDefaults)
+   render()
+  },t)
+  const example=el(root,"xr-appearance-sample")
+  el(example,"xr-example-label",t("预览","Preview"),"span")
+  const sample=el(example,"xr-ctrl",null,"span")
+  const track=el(example,"xr-track",null,"span")
+  track.setAttribute("aria-hidden","true")
+  const ticks=colors.map((color,i)=>{
+   const tick=keyboardButton(sample,"xr-btn","",()=>{round=nextRound(round,i+1);render()})
+   tick.setAttribute("aria-label",t("预览第 "+(i+1)+" 遍","Preview pass "+(i+1)))
+   tick.style.setProperty("--xr-color",color)
+   const fill=el(track,"xr-fill",null,"span")
+   fill.style.width=[90,60,30][i]+"%";fill.style.background=color
+   return tick
+  })
+  const slideRow=preferenceRow(root,t("大小","Size"))
+  const slider=el(slideRow,"xr-size",null,"input")
+  slider.type="range";slider.min="8";slider.max="24";slider.step="0.5"
+  slider.setAttribute("aria-label",t("对勾大小","Checkmark size"))
+  const amount=el(slideRow,"xr-size-value",null,"output")
+  slider.oninput=()=>{draft.size=Number(slider.value);render()}
+  const shapes=preferenceRow(root,t("样式","Style"))
+  shapes.classList.add("xr-shapes")
+  const shapeButtons=[["square",t("方形","Square")],["circle",t("圆形","Circle")],["tick",t("仅对勾","Tick only")]].map(([shape,label])=>{
+   const control=keyboardButton(shapes,"xr-choice xr-shape",label,()=>{draft.shape=shape;render()})
+   control.dataset.shape=shape
+   return control
+  })
+  const swatches=preferenceRow(root,t("各遍颜色","Pass colors"))
+  swatches.classList.add("xr-swatches")
+  const fields=roundNames.map((name,i)=>{
+   const label=el(swatches,"xr-swatch",null,"label")
+   const text=t(["首遍","二遍","三遍"][i],"Pass "+(i+1))
+   const input=el(label,"xr-color",null,"input")
+   input.type="color";input.dataset.round=String(i+1);input.setAttribute("aria-label",text)
+   el(label,"",text,"span")
+   input.oninput=input.onchange=()=>{draft.colors[i]=input.value;render()}
+   return input
+  })
+  function render(){
+   slider.value=String(draft.size)
+   amount.textContent=draft.size+" px"
+   slider.setAttribute("aria-valuetext",amount.textContent)
+   styleChecks(sample,draft);styleChecks(track,draft)
+   const computed=root.ownerDocument.defaultView.getComputedStyle(sample)
+   const fallback=root.closest(".theme-light")?["#00885c","#bb6800","#c01969"]:["#26e394","#ffce25","#ff60a6"]
+   for(const [i,tick] of ticks.entries()){
+    tick.setAttribute("aria-pressed",String(round>i))
+    const color=computed.getPropertyValue("--xr-"+roundNames[i]).trim()
+    const hex=draft.colors[i]||(/^#[0-9a-f]{6}$/i.test(color)?color:fallback[i])
+    if(fields[i].value!==hex)fields[i].value=hex
+    fields[i].title=hex.toUpperCase()
+   }
+   for(const button of shapeButtons)button.setAttribute("aria-pressed",String(draft.shape===button.dataset.shape))
+   validate()
+  }
+  render()
+  return {valid:()=>true,changed:()=>JSON.stringify(original)!==JSON.stringify(draft),
+   apply:patch=>{patch.appearance=checkmarkLook(draft)}}
+ }
+})
 
 class Options extends (PluginSettingTab||class{}){
  constructor(app,plugin){super(app,plugin);this.p=plugin}
@@ -1234,6 +1339,7 @@ module.exports=class Study extends Plugin{
   el(row,"xr-count",d+" / "+n+"　"+(n?Math.round(d/n*100):0)+"%","span")
   el(row,"xr-manage","管理","span")
   const track=el(box,"xr-track",null,"span")
+  styleChecks(track,this.s.options.appearance)
   rounds.forEach((a,j)=>{
    const fill=el(track,"xr-fill",null,"span")
    fill.style.width=(n?100*a/n:0)+"%"
@@ -1271,6 +1377,7 @@ module.exports=class Study extends Plugin{
   const overall=this.overall(q)
   if(overall===true)return
   const wrap=el(p,"xr-ctrl",null,"span"),k=this.mark(q),off=this.skipped(q)
+  styleChecks(wrap,this.s.options.appearance)
   if(!off)colors.forEach((color,j)=>{
    const b=btn(wrap,k>j?"✓":"",k===j+1?"撤销第 "+k+" 次":"记为 "+(j+1)+" 次",()=>{
     if(!this.valid(q)||this.skipped(q)||this.mark(q)!==k)return
