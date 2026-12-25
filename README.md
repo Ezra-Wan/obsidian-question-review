@@ -2,9 +2,11 @@
 
 在 Obsidian 笔记里折叠答案、逐题打卡，按小节、文档和背诵组查看复习进度。适合用长答案自测，复习顺序和次数由自己决定。
 
-## 演示区与语言
+## 3.3.0-preview.1
 
-本分支 `feat/locale-aware-demo` 提供 `3.3.0-dev.4` 试用版。`develop` 和稳定版 `main` 保持原有版本。
+本地 `develop` 已合入题目识别、打卡外观和中英文演示。稳定版 `main` 仍为 `3.2.0`。
+
+## 演示区与语言
 
 「操作速查」右上角可选「自动」「中文」或「English」。自动模式先读取 Obsidian 界面语言，取不到时使用系统语言。中文环境显示简体中文，其他语言使用英文。选择保存在当前设备，切换语言不会改写笔记、组名或打卡记录。
 
@@ -21,9 +23,13 @@
 
 **Quick start**　Choose **Quick guide → Open Space example** for an editable sample in the selected language. The first click creates a note in the vault root. Existing edits are left intact. Paste the empty code block above into a note. In reading view, choose **Quick guide** to switch between **Auto**, **中文** and **English**. Auto follows Obsidian, then the system language if the app language is unavailable. The guide never changes your question text or progress.
 
-## 安装试用版
+## 安装预览版
 
-试用时请在测试库中使用本分支的 `main.js`、`manifest.json` 和 `styles.css`。开发版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请同时恢复升级前备份的 `data.json`。
+1. 先在测试库试用。升级已有安装时，关闭插件并备份整个 `.obsidian/plugins/xigai-mirror/` 目录。
+2. 将压缩包里的 `xigai-mirror` 文件夹放进测试库的 `.obsidian/plugins/` 目录。已有安装只替换 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json`。
+3. 在 Obsidian 的「第三方插件」里启用「逐题背诵」。在背诵组旁打开设置，点击「操作速查 → 打开太空示例」。
+
+预览版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请一并恢复升级前备份的程序文件和 `data.json`。
 
 ## 安装稳定版
 
