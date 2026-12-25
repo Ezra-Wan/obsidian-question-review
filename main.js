@@ -6,27 +6,56 @@ const tidy=s=>String(s||"").replace(/<!--[\s\S]*?-->|<\/?[^>\n]+>/g,"")
  .replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g,(_,a,b)=>b||a)
  .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/\*\*|__|==|~~|`/g,"")
  .replace(/\s+/g," ").trim()
-const isQ=title=>/^Q：\s*\S/.test(title)
-const canon=s=>tidy(s).replace(/^Q：\s*/,"").replace(/^\d+、\s*/,"").replace(/\s*[（(]P\s*[\d\s、，,–—~.-]+[）)]\s*$/i,"").trim()||tidy(s)
+// Keep literal markers independent of regular-expression syntax and of UI order.
+function matchingRules(options={}){
+ const source=options?.matching??options??{}
+ const levels=Array.isArray(source.levels)?source.levels:[3]
+ const prefixes=Array.isArray(source.prefixes)?source.prefixes:["Q："]
+ return {
+  levels:[...new Set(levels.filter(n=>Number.isInteger(n)&&n>=1&&n<=6))].sort((a,b)=>a-b),
+  prefixes:[...new Set(prefixes.filter(p=>typeof p==="string"&&!/[\r\n]/.test(p)).map(p=>p.trim()).filter(Boolean))]
+ }
+}
+function marker(title,prefixes){
+ let best=""
+ for(const p of prefixes)if(p.length>best.length&&title.startsWith(p))best=p
+ return best&&title.slice(best.length).trim()?best:""
+}
+const cleanPrefix=s=>String(s||"").replace(/<\/?mark\b[^>]*>|==/gi,"").trim()
+const canon=(s,prefix="Q：")=>{
+ const title=tidy(s)
+ const text=prefix&&title.startsWith(prefix)?title.slice(prefix.length).trim():title
+ return text.replace(/^\d+、\s*/,"").replace(/\s*[（(]P\s*[\d\s、，,–—~.-]+[）)]\s*$/i,"").trim()||title
+}
 // One in-memory revision per document, exclusively to reject obsolete UI actions.
 // Identity and persistent data never depend on the answer or a line number.
 const revision=text=>text.includes("\r")?text.replace(/\r\n/g,"\n"):text
-function headers(text,cache){
- const out=parseHeaders(text,cache)
+function headers(text,cache,options){
+ const {prefixes}=matchingRules(options)
+ const out=parseHeaders(text,cache,prefixes)
  out.rev=revision(text)
+ out.prefixes=JSON.stringify(prefixes)
+ // Retain only Markdown structure, so changed rules can rescan cached notes immediately.
+ if(cache?.sections)out.structure={headings:cache.headings,sections:cache.sections.filter(b=>b.type==="paragraph")}
  return out
 }
-function parseHeaders(text,cache){
+function rematch(list,options){
+ if(list.rev==null||list.prefixes===JSON.stringify(matchingRules(options).prefixes))return list
+ const next=headers(list.rev,list.structure,options)
+ next.pending=list.pending
+ return next
+}
+function parseHeaders(text,cache,prefixes){
  // Obsidian supplies the heading tree and paragraph boundaries. The standalone preview uses the fallback.
  if(cache?.sections){
   const out=[...(cache.headings||[])]
-  if(text.includes("Q：")){
+  if(prefixes.length){
    const lines=text.split(/\r?\n/)
    for(const block of cache.sections){
     if(block.type!=="paragraph")continue
     for(let i=block.position.start.line;i<=block.position.end.line;i++){
      const title=lines[i]?.trim()
-     if(isQ(title?.replace(/<\/?mark\b[^>]*>|==/gi,"")))out.push({heading:title,level:0,position:{start:{line:i}}})
+     if(marker(cleanPrefix(title),prefixes))out.push({heading:title,level:0,position:{start:{line:i}}})
     }
    }
   }
@@ -41,31 +70,46 @@ function parseHeaders(text,cache){
   if(code){fence=code[1];continue}
   const m=s.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/)
   if(m)result.push({heading:m[2].replace(/\s+#+$/,""),level:m[1].length,position:{start:{line:i}}})
-  else if(!/^ {4}|^\t/.test(s)&&isQ(s.trim().replace(/<\/?mark\b[^>]*>|==/gi,"")))result.push({heading:s.trim(),level:0,position:{start:{line:i}}})
+  else if(!/^ {4}|^\t/.test(s)&&marker(cleanPrefix(s),prefixes))result.push({heading:s.trim(),level:0,position:{start:{line:i}}})
  }
  return result
 }
-// The previous version stored [file, title, ordinal]. An ordinal cannot disambiguate
-// namesakes. Only import unambiguous records after a complete scan of the document.
+// Earlier versions used [path, title, ordinal] or [path, "q", scope, title].
+// Neither identifies the question format. Import only against the original rules.
 function legacyByFile(s){
  const lookup=new Map()
  for(const field of ["marks","skip","sections"]){
   for(const key of Object.keys(s[field]||{})){
-   if(!key.startsWith("[")||!/[0-9]\]$/.test(key))continue
+   if(!key.startsWith("[")||!/(?:[0-9]|")\]$/.test(key))continue
    let tuple
    try{tuple=JSON.parse(key)}catch{continue}
-   if(!Array.isArray(tuple)||tuple.length!==3||typeof tuple[0]!=="string"||!Number.isInteger(tuple[2]))continue
-   const [path,id,n]=tuple,kind=field==="sections"?"s":"q"
+   if(!Array.isArray(tuple)||typeof tuple[0]!=="string")continue
+   const ordinal=tuple.length===3&&Number.isInteger(tuple[2])
+   const scoped=tuple.length===4&&tuple[1]==="q"&&field!=="sections"
+   if(!ordinal&&!scoped)continue
+   const [path,id]=tuple
    if(!lookup.has(path))lookup.set(path,new Map())
-   const map=lookup.get(path),name=kind+":"+id
+   const map=lookup.get(path),name=scoped?"v32:"+key:(field==="sections"?"s:":"q:")+id
    if(!map.has(name))map.set(name,[])
-   map.get(name).push({key,field,n})
+   map.get(name).push({key,field,n:ordinal?tuple[2]:1})
   }
  }
  return lookup
 }
 function analyse(file,list,s,old=legacyByFile(s)){
  const {path}=file,options=s.options
+ const rules=matchingRules(options)
+ // Migrate even currently disabled formats. Never infer an old format from a
+ // question added later, or let the current preferences affect that decision.
+ if(!list.pending&&old.has(path)&&options.matching){
+  const prior={...s,options:{...options,matching:null}}
+  const imported=analyse(file,list,prior,old)
+  if(prior.unmatched)s.unmatched=prior.unmatched
+  const current=analyse(file,list,s,new Map())
+  current.dirty||=imported.dirty
+  return current
+ }
+ list=rematch(list,options)
  const parts=path.split("/"),fileName=parts.pop()
  let override=s.groups[path]
  while(override==null){
@@ -79,7 +123,7 @@ function analyse(file,list,s,old=legacyByFile(s)){
  const members=groupIds(override??options.autoGroup)
  const excluded=new Set(splitList(options.omitSections).map(tidy))
  const entries=[],parents=[],qs=[],manual=groupIds(override).length>0
- const byKey=new Map(),byName=new Map(),scopes=new Map()
+ const byKey=new Map(),byName=new Map(),scopes=new Map(),bindings=new Map(),aliases=new Map()
  const append=(map,key,row)=>{
   if(!map.has(key))map.set(key,[])
   map.get(key).push(row)
@@ -100,15 +144,23 @@ function analyse(file,list,s,old=legacyByFile(s)){
   }
   row.sectionKey=section?.sectionKey??null
   row.sectionLine=section?.line
-  if(level===3||isQ(title)){
-   // A plain Q line following an H3 is a new question at the same level.
-   const scope=!level&&parents.at(-1)?.level===3?ancestry.slice(0,-1):ancestry
-   const id=canon(title)
-   row.base=JSON.stringify([path,"q",scope,id])
-   append(byKey,row.base,row)
+  const prefix=marker(title,rules.prefixes)
+  if(rules.levels.includes(level)||prefix){
+   // Bare lines and the question heading above them are peers, not parent and child.
+   const last=parents.at(-1)
+   const scope=!level&&(last?.level===3||last?.question&&last.level>=4)?ancestry.slice(0,-1):ancestry
+   const storageScope=!level&&last?.level===3?ancestry.slice(0,-1):ancestry
+   const id=canon(title,prefix)
+   const group=JSON.stringify([path,"q",scope,id])
+   // Separate persisted identities from the normalized titles used for conflicts.
+   row.base=JSON.stringify([path,"q",storageScope,level?canon(title,""):id,level||prefix])
+   if(old.has(path))append(byName,"v32:"+JSON.stringify([path,"q",storageScope,canon(title)]),row)
+   if(level===3)append(aliases,JSON.stringify([path,"q",scope,canon(title)]),row)
+   append(bindings,row.base,row)
+   append(byKey,group,row)
    append(byName,"q:"+id,row)
   }
-  if(level)parents.push({level,title:level===3?canon(title):title})
+  if(level)parents.push({level,title:level===3?canon(title):title,question:!!row.base})
   entries.push(row)
  }
  function clear(field,key){
@@ -128,10 +180,11 @@ function analyse(file,list,s,old=legacyByFile(s)){
  }
  // Validate before applying any visibility, mode, grouping or skip rules.
  const conflicts=new Set()
- for(const [key,twins] of byKey){
+ // Also reject aliases that reduce to the same persisted key under different prefix settings.
+ for(const groups of [byKey,bindings,aliases])for(const [key,twins] of groups){
   if(twins.length<2)continue
   conflicts.add(JSON.stringify(JSON.parse(key)[2]))
-  clear("marks",key);clear("skip",key)
+  for(const row of twins){clear("marks",row.base);clear("skip",row.base)}
   for(let i=0;i<twins.length;i++){
    twins[i].conflict=true
    twins[i].peer=twins[(i+1)%twins.length].line
@@ -142,9 +195,14 @@ function analyse(file,list,s,old=legacyByFile(s)){
  if(!list.pending&&conflicts.size){
   const prefix="["+JSON.stringify(path)+',"q",'
   for(const field of ["marks","skip"])for(const key of Object.keys(s[field]||{})){
-   if(byKey.has(key)||!key.startsWith(prefix))continue
-   let scope
-   try{scope=JSON.stringify(JSON.parse(key)[2])}catch{continue}
+   if(bindings.has(key)||!key.startsWith(prefix))continue
+   let scope,format
+   try{
+    const parts=JSON.parse(key)
+    scope=JSON.stringify(parts[2]);format=parts[4]??3
+   }catch{continue}
+   // Inactive formats are dormant, not deleted. They can be turned back on.
+   if(typeof format==="number"?!rules.levels.includes(format):!rules.prefixes.includes(format))continue
    if(conflicts.has(scope))clear(field,key)
   }
  }
@@ -171,9 +229,9 @@ function analyse(file,list,s,old=legacyByFile(s)){
  return {id:path,path,entries,qs,def:members[0]||0,manual,members,blocked,rev:list.rev,dirty}
 }
 // Isolate a Q line even when a soft line break shares its paragraph with the answer.
-function wrapPrompts(root,sources){
+function wrapPrompts(root,sources,prefixes){
  for(const p of root.querySelectorAll(".markdown-preview-view p")){
-  if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li")||p.querySelector(".xr-qline")||!p.textContent.includes("Q："))continue
+  if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li")||p.querySelector(".xr-qline")||!prefixes.some(token=>p.textContent.includes(token)))continue
   const rows=[[]]
   for(const node of Array.from(p.childNodes)){
    if(node.nodeName==="BR"){rows.push([]);continue}
@@ -185,7 +243,7 @@ function wrapPrompts(root,sources){
    rows.at(-1).push(part)
   }
   for(const [offset,row] of rows.entries()){
-   if(!row.length||!isQ(row.map(node=>node.textContent).join("").trimStart()))continue
+   if(!row.length||!marker(row.map(node=>node.textContent).join("").trimStart(),prefixes))continue
    const span=p.ownerDocument.createElement("span")
    span.className="xr-qline"
    const source=sources.get(p)
@@ -229,7 +287,7 @@ function addEditor(plugin){
   for(const q of c.qs){
    if(q.line>=state.doc.lines)continue
    const line=state.doc.line(q.line+1)
-   if(tidy(line.text.replace(/^\s*#{1,6}\s+/,"").replace(/\s+#+$/,""))!==q.title)continue
+   if(tidy(q.level?line.text.replace(/^\s*#{1,6}\s+/,"").replace(/\s+#+$/,""):line.text)!==q.title)continue
    const active=c.def>0,dim=active&&(plugin.mark(q)||plugin.skipped(q))
    values.push(Decoration.line({class:"xr-question"+(q.level?"":" xr-plain")+(dim?" xr-dim":"")}).range(line.from))
    if(active)values.push(Decoration.widget({widget:new Boxes(q),side:1}).range(line.to))
@@ -589,11 +647,24 @@ class StudyGuide extends (Modal||class{}){
    b.setAttribute("aria-pressed",String(code===this.language))
   }
   const question=guideRow(root,"heading-3",t("写一道题","Write a question"),null)
-  question.desc.append(t("用三级标题（","Use a level-3 heading ("))
-  el(question.desc,"","###","code")
-  question.desc.append(t(" 后加空格），或另起一行以 "," followed by a space) or start a line with "))
-  el(question.desc,"","Q：","code")
-  question.desc.append(t(" 开头。答案写在下方。"," (full-width colon). Add the answer below."))
+  const {levels,prefixes}=matchingRules(this.p.s.options)
+  if(levels.length){
+   question.desc.append(t("用标题写题目，行首输入 ","Start a heading with "))
+   levels.forEach((n,i)=>{
+    if(i)question.desc.append(t("、",", "))
+    el(question.desc,"","#".repeat(n),"code")
+   })
+   question.desc.append(t(" 后加空格。"," followed by a space."))
+  }
+  if(prefixes.length){
+   question.desc.append(levels.length?t("也可以另起一行，以 "," Or start a line with "):t("另起一行，以 ","Start a line with "))
+   prefixes.forEach((prefix,i)=>{
+    if(i)question.desc.append(t("、",", "))
+    el(question.desc,"",prefix,"code")
+   })
+   question.desc.append(t(" 开头。","."))
+  }
+  question.desc.append(t("答案写在下方。"," Write the answer below."))
   this.create=guideRow(root,"folder-plus",t("新建背诵组","Create a group"),
    t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, click +, name the group, select notes and click Create."))
   this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
@@ -691,6 +762,87 @@ function preferenceRow(root,title){
  el(row,"xr-pref-label",title,"span")
  return el(row,"xr-pref-control")
 }
+preferenceSections.push({
+ order:10,css:"xr-match-prefs",
+ build(root,p,t,validate){
+  const initial=matchingRules(p.s.options)
+  let draft=initial,timer,pending=false,approvalVersion
+  const changed=()=>JSON.stringify(initial)!==JSON.stringify(draft)
+  const valid=()=>!pending&&!!(draft.levels.length||draft.prefixes.length)&&(warning.hidden||confirm.checked)
+  preferenceHeader(root,t("题目识别","Question matching"),"xr-match-reset",()=>load(matchingRules()),t)
+  const heading=t("标题级别","Heading levels"),line=t("行首前缀","Line prefixes")
+  const levels=preferenceRow(root,heading)
+  levels.classList.add("xr-levels")
+  levels.setAttribute("role","group")
+  levels.setAttribute("aria-label",heading)
+  const buttons=[1,2,3,4,5,6].map(n=>{
+   const b=keyboardButton(levels,"xr-choice xr-level","H"+n,()=>{
+    b.setAttribute("aria-pressed",String(b.getAttribute("aria-pressed")!=="true"))
+    update()
+   })
+   b.dataset.level=String(n)
+   b.title=t(n+" 级标题","Heading "+n)+" · "+"#".repeat(n)
+   b.setAttribute("aria-label",b.title)
+   return b
+  })
+  const prefixes=el(preferenceRow(root,line),"xr-prefixes",null,"input")
+  prefixes.type="text"
+  prefixes.spellcheck=false
+  prefixes.setAttribute("aria-label",line)
+  prefixes.placeholder=t("例  Q：, Q:, 问：","e.g. Q：, Q:, Ask:")
+  const note=el(root,"xr-match-note")
+  const hint=t("用逗号分隔，留空关闭前缀匹配","Comma-separated. Leave blank to disable.")
+  el(note,"xr-match-hint",hint,"span")
+  prefixes.title=hint
+  const count=el(note,"xr-match-count",null,"span")
+  count.setAttribute("aria-live","polite")
+  const warning=el(root,"xr-match-warning",null,"label")
+  const confirm=el(warning,"xr-conflict-confirm",null,"input")
+  confirm.type="checkbox"
+  const detail=el(warning,"",null,"span")
+  warning.hidden=true
+  confirm.onchange=validate
+  function preview(){
+   clearTimeout(timer)
+   pending=false
+   const empty=!draft.levels.length&&!draft.prefixes.length
+   count.classList.toggle("xr-match-empty",empty)
+   warning.hidden=true
+   if(empty)count.textContent=t("请至少保留一种规则","Choose at least one rule")
+   else{
+    const {total,conflicts,newConflicts}=p.previewMatching(draft)
+    count.textContent=t("应背 "+total+" 题",total+" to review")+(conflicts?t(" · 重复 "+conflicts," · "+conflicts+" duplicates"):"")
+    if(changed()&&newConflicts){
+     if(approvalVersion!==p.version)confirm.checked=false
+     approvalVersion=p.version
+     warning.hidden=false
+     detail.textContent=t("有 "+newConflicts+" 道题会重名。确认清除这些题的打卡和单题免背记录，重名期间暂停打卡。",
+      newConflicts+" questions will conflict. Clear their marks and individual exclusions, and pause check-ins until renamed.")
+    }
+   }
+   validate()
+  }
+  function update(delay=false){
+   draft=matchingRules({levels:buttons.filter(b=>b.getAttribute("aria-pressed")==="true").map(b=>Number(b.dataset.level)),prefixes:splitList(prefixes.value)})
+   confirm.checked=false
+   clearTimeout(timer)
+   if(!delay)return preview()
+   warning.hidden=true
+   pending=true
+   count.textContent="…"
+   validate()
+   timer=setTimeout(preview,135)
+  }
+  function load(rules){
+   for(const b of buttons)b.setAttribute("aria-pressed",String(rules.levels.includes(Number(b.dataset.level))))
+   prefixes.value=rules.prefixes.join(", ")
+   update()
+  }
+  prefixes.oninput=()=>update(true)
+  load(initial)
+  return {valid,check:preview,changed,reindex:patch=>p.applyMatching(draft,patch),dispose:()=>clearTimeout(timer)}
+ }
+})
 class ReviewPreferences extends (Modal||class{}){
  constructor(p){super(p.app);this.p=p}
  onOpen(){
@@ -795,7 +947,7 @@ module.exports=class Study extends Plugin{
    this.registerEvent(cache.on("changed",(f,text,meta)=>{
     if(!this.ready||f.extension!=="md")return
     if(v.getAbstractFileByPath&&v.getAbstractFileByPath(f.path)!==f)return
-    const list=headers(text,meta)
+    const list=headers(text,meta,this.s.options)
     list.pending=!meta?.sections
     this.raw.set(f.path,{stamp:this.stamp(f),list})
     if(this.index(f,this.raw.get(f.path).list))this.persist()
@@ -816,15 +968,37 @@ module.exports=class Study extends Plugin{
   addEditor(this)
   w.onLayoutReady(()=>{if(!this.dead){this.ready=true;this.loadNotes()}})
  }
- overall(q){
-  const mode=this.s.documents?.[q.path]
-  if(mode!=null)return mode
-  if(q.sectionKey&&!this.s.legacySections?.[q.sectionKey])return this.s.sections[q.sectionKey]
+ previewMatching(value){
+  // Analyse a separate state: even duplicate cleanup and legacy upgrades stay private.
+  const options={...this.s.options,matching:matchingRules(value)}
+  const draft={...this.s,options,unmatched:[]}
+  for(const field of ["marks","skip","sections","legacySections"])draft[field]={...this.s[field]}
+  const old=legacyByFile(draft)
+  let total=0,conflicts=0,newConflicts=0
+  for(const [path,{list}] of this.raw){
+   const next=analyse({path},list,draft,old)
+   const prev=this.idx.get(path)
+   const previous=new Set(prev?.entries.filter(q=>q.conflict).map(q=>q.line))
+   for(const row of next.entries)if(row.conflict&&!previous.has(row.line))newConflicts++
+   if(next.def)for(const q of next.qs)if(!this.skipped(q,draft)){
+    total++
+    if(q.conflict)conflicts++
+   }
+  }
+  return {total,conflicts,newConflicts}
  }
- skipped(q){
-  const mode=this.overall(q)
+ applyMatching(value,patch={}){
+  return this.savePreferences({...patch,matching:matchingRules(value)},true)
+ }
+ overall(q,state=this.s){
+  const mode=state.documents?.[q.path]
   if(mode!=null)return mode
-  return (!q.conflict?this.s.skip[q.key]:null)??(q.sectionKey?this.s.sections[q.sectionKey]:false)??false
+  if(q.sectionKey&&!state.legacySections?.[q.sectionKey])return state.sections[q.sectionKey]
+ }
+ skipped(q,state=this.s){
+  const mode=this.overall(q,state)
+  if(mode!=null)return mode
+  return (!q.conflict?state.skip[q.key]:null)??(q.sectionKey?state.sections[q.sectionKey]:false)??false
  }
  valid(row){
   const current=this.idx.get(row.path)
@@ -1013,7 +1187,7 @@ module.exports=class Study extends Plugin{
      const text=await v.cachedRead(f)
      if(!this.dead&&this.seq===seq&&path===f.path&&stamp===this.stamp(f)&&this.raw.get(path)===cached){
       const current=cache?.getFileCache(f)
-      const list=headers(text,current)
+      const list=headers(text,current,this.s.options)
       list.pending=!!cache?.getFileCache&&!current?.sections
       this.raw.set(path,{stamp,list})
      }
@@ -1027,7 +1201,10 @@ module.exports=class Study extends Plugin{
   this.idx.clear()
   let dirty=false
   const old=legacyByFile(this.s)
-  for(const [path,x] of this.raw)dirty=this.index({path},x.list,old)||dirty
+  for(const [path,x] of this.raw){
+   x.list=rematch(x.list,this.s.options)
+   dirty=this.index({path},x.list,old)||dirty
+  }
   if(dirty)this.persist()
   this.invalidate()
  }
@@ -1309,6 +1486,8 @@ module.exports=class Study extends Plugin{
    }
   }
   const current=w.getActiveFile()?.path
+  const {prefixes}=matchingRules(this.s.options)
+  const prefixKey=JSON.stringify(prefixes)
   let status=""
   for(const leaf of w.getLeavesOfType("markdown")){
    const view=leaf.view,root=view.contentEl;if(!root)continue
@@ -1317,7 +1496,15 @@ module.exports=class Study extends Plugin{
    watch.add(root)
    if(c&&g&&c.qs.length&&c.path===current){const {n,d}=this.stats([c]);status="本章  "+d+" / "+n+"　剩 "+(n-d)+" 题"}
    if(!reading)continue
-   if(c?.qs.some(q=>!q.level))wrapPrompts(root,this.sourceLines)
+   if(root.xrPrefixKey!==prefixKey){
+    for(const node of root.querySelectorAll(".markdown-preview-view .xr-qline")){
+     node.querySelector(":scope > .xr-inline")?.remove()
+     this.targets.delete(node)
+     node.replaceWith(...node.childNodes)
+    }
+    root.xrPrefixKey=prefixKey
+   }
+   if(c?.qs.some(q=>!q.level))wrapPrompts(root,this.sourceLines,prefixes)
    const seen=new Map(),groups=new Map(),rendered=[]
    for(const h of root.querySelectorAll(".markdown-preview-view :is(h1,h2,h3,h4,h5,h6,.xr-qline)")){
     if(h.closest(".internal-embed,.markdown-embed,blockquote,.callout"))continue

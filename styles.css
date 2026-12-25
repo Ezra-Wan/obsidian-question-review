@@ -227,6 +227,16 @@ body button.xr-conflict:hover {background:var(--background-modifier-hover)}
 }
 .outline .xr-section-count {margin-left:auto}
 
+/* Literal prefixes and heading levels can be used independently or together. */
+.xr-prefs .xr-levels{gap:5px}
+.xr-prefs input.xr-prefixes{width:100%;min-width:0;font-size:var(--font-ui-small,14px);height:32px}
+.xr-match-note{display:flex;justify-content:space-between;align-items:baseline;gap:5px 8px;flex-wrap:wrap;color:var(--text-muted);font-size:var(--font-ui-smaller,12px);margin-top:-6px;line-height:1.5}
+.xr-match-count{font-variant-numeric:tabular-nums;color:var(--text-normal)}
+.xr-match-empty{color:var(--text-error)}
+.xr-match-warning{display:flex;gap:9px;align-items:flex-start;cursor:pointer;line-height:1.5;color:var(--text-normal);border-inline-start:2px solid var(--text-warning);padding-inline-start:10px}
+.xr-match-warning input.xr-conflict-confirm{margin:3px 0 0;flex-shrink:0}
+.xr-guide .xr-h-copy code{overflow-wrap:anywhere;white-space:normal}
+
 /* Vault preferences, with a scrollable body and always reachable actions. */
 body .xr-modal.xr-prefs-modal{width:min(518px,94vw);max-height:90vh;padding:22px 24px 18px;min-width:0;box-sizing:border-box}
 .xr-prefs-modal :is(.modal-title,.preview-title){display:flex;align-items:center;gap:12px;padding-inline-end:32px}
