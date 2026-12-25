@@ -1,4 +1,4 @@
-const {Plugin,Menu,Modal,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
+const {Plugin,Menu,Modal,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
 const colors=["var(--xr-first)","var(--xr-second)","var(--xr-third)"]
 const defaults={autoGroup:1,omitSections:"",omitFiles:"",first:"主组",second:"第二组"}
 const splitList=s=>String(s||"").split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)
@@ -278,8 +278,8 @@ function addEditor(plugin){
  const {StateEffect}=require("@codemirror/state")
  const update=StateEffect.define()
  class Boxes extends WidgetType{
-  constructor(q){super();this.q=q;this.k=plugin.mark(q);this.off=plugin.skipped(q);this.mode=plugin.overall(q);this.look=plugin.s.options.appearance}
-  eq(b){return this.look===b.look&&this.mode===b.mode&&this.q.rev===b.q.rev&&this.q.key===b.q.key&&this.k===b.k&&this.off===b.off}
+  constructor(q){super();this.q=q;this.k=plugin.mark(q);this.off=plugin.skipped(q);this.mode=plugin.overall(q);this.look=plugin.s.options.appearance;this.lang=plugin.guideLang}
+  eq(b){return this.lang===b.lang&&this.look===b.look&&this.mode===b.mode&&this.q.rev===b.q.rev&&this.q.key===b.q.key&&this.k===b.k&&this.off===b.off}
   toDOM(view){
    const box=view.dom.ownerDocument.createElement("span");box.className="xr-inline"
    plugin.controls(box,this.q,view);return box
@@ -346,6 +346,7 @@ function btn(p,t,title,fn){
 // still works. Membership does not affect the identity or progress of a card.
 const groupIds=v=>Array.isArray(v)?[...new Set(v.filter(id=>Number.isInteger(id)&&id>0))]:Number.isInteger(v)&&v>0?[v]:[]
 const compact=ids=>ids.length>1?ids:ids[0]||0
+const localText=plugin=>(zh,en)=>plugin.guideLang==="en"?en:zh
 function setupGroups(state){
  if(!Array.isArray(state.decks)){
   const assigned=new Set([state.options.autoGroup,...Object.values(state.groups),...Object.values(state.folders)].flatMap(groupIds))
@@ -370,6 +371,7 @@ class GroupDialog extends (Modal||class{}){
   super(plugin.app);this.p=plugin;this.mode=mode;this.group=group;this.seed=seed
  }
  onOpen(){
+  this.modalEl.lang=this.p.guideLang
   this.modalEl.classList.add("xr-modal")
   this.contentEl.classList.add("xr-dialog")
   if(this.mode==="pick")this.pick()
@@ -380,9 +382,9 @@ class GroupDialog extends (Modal||class{}){
   this.contentEl.replaceChildren()
  }
  pick(){
-  const p=this.p,root=this.contentEl,c=this.seed
+  const p=this.p,root=this.contentEl,c=this.seed,t=localText(p)
   this.modalEl.classList.add("xr-quick")
-  this.setTitle(c?"当前章节的背诵组":"背诵组")
+  this.setTitle(c?t("当前章节的背诵组","Groups for this note"):t("背诵组","Review groups"))
   if(c)el(root,"xr-file-caption",labelOf(c.path))
   const section=el(root,"xr-picker")
   const bind=(key,fn)=>this.scope.register([],key,e=>{
@@ -396,14 +398,14 @@ class GroupDialog extends (Modal||class{}){
    const has=c?.members.includes(deck.id)
    el(row,"xr-key",i<9?String(i+1):"","kbd")
    el(row,"xr-name",deck.name,"span")
-   el(row,"xr-pick-action",c?(has?"✓ 已加入":"＋ 加入"):"管理","span")
+   el(row,"xr-pick-action",c?(has?t("✓ 已加入","✓ Added"):t("＋ 加入","＋ Add")):t("管理","Manage"),"span")
    row.classList.toggle("is-member",!!has)
-   row.title=c?(has?"从此组移出当前章":"将当前章加入此组"):"管理此组"
+   row.title=c?(has?t("从此组移出当前章","Remove this note from the group"):t("将当前章加入此组","Add this note to the group")):t("管理此组","Manage this group")
    row.setAttribute("aria-label",deck.name+" "+row.title)
    if(i<9)bind(String(i+1),pick)
   })
   const create=keyboardButton(root,"xr-pick-row xr-new-row","",jump)
-  el(create,"xr-key","C","kbd");el(create,"xr-name","新建背诵组","span")
+  el(create,"xr-key","C","kbd");el(create,"xr-name",t("新建背诵组","New review group"),"span")
   bind("c",jump)
   const rows=[...root.querySelectorAll("button.xr-pick-row")]
   for(const [key,d] of [["ArrowDown",1],["ArrowUp",-1]])bind(key,()=>{
@@ -413,10 +415,10 @@ class GroupDialog extends (Modal||class{}){
   rows[0]?.focus({preventScroll:true})
  }
  edit(){
-  const p=this.p,root=this.contentEl,deck=this.group
-  this.setTitle(deck?"管理背诵组":"新建背诵组")
-  const notes=p.items.filter(c=>!c.blocked).sort((a,b)=>a.path.localeCompare(b.path,"zh-CN",{numeric:true}))
-  const field=getField(root,"背诵组名称","组名，例如 自然科学")
+  const p=this.p,root=this.contentEl,deck=this.group,t=localText(p)
+  this.setTitle(deck?t("管理背诵组","Manage review group"):t("新建背诵组","New review group"))
+  const notes=p.items.filter(c=>!c.blocked).sort((a,b)=>a.path.localeCompare(b.path,p.guideLang,{numeric:true}))
+  const field=getField(root,t("背诵组名称","Group name"),t("组名，例如 自然科学","Group name, e.g. Biology"))
   field.classList.add("xr-group-name");field.value=deck?.name||""
   const error=el(root,"xr-validation");error.setAttribute("role","alert");error.hidden=true
   const countNames=new Map()
@@ -424,49 +426,49 @@ class GroupDialog extends (Modal||class{}){
   const selected=new Set(deck?notes.filter(c=>c.members.includes(deck.id)).map(c=>c.path):this.seed?[this.seed.path]:[])
   const stats=new Map(notes.map(c=>[c.path,p.stats([c])]))
   const head=el(root,"xr-tools")
-  const filter=getField(head,"搜索章节","搜索章节或文件夹");filter.type="search"
-  const only=keyboardButton(head,"xr-filter","已选",()=>{chosen=!chosen;draw()})
+  const filter=getField(head,t("搜索章节","Search notes"),t("搜索章节或文件夹","Search notes or folders"));filter.type="search"
+  const only=keyboardButton(head,"xr-filter",t("已选","Selected"),()=>{chosen=!chosen;draw()})
   only.setAttribute("aria-pressed","false")
-  const bulk=keyboardButton(head,"xr-link","全选",()=>{
+  const bulk=keyboardButton(head,"xr-link",t("全选","Select all"),()=>{
    const clear=visible.every(c=>selected.has(c.path))
    for(const c of visible)if(clear)selected.delete(c.path);else selected.add(c.path)
    draw()
   })
   const list=el(root,"xr-note-list")
-  list.setAttribute("role","group");list.setAttribute("aria-label","选择章节")
+  list.setAttribute("role","group");list.setAttribute("aria-label",t("选择章节","Choose notes"))
   const footer=el(root,"xr-actions")
   const tally=el(footer,"xr-tally");tally.setAttribute("aria-live","polite")
   const actions=el(footer,"xr-action-buttons")
-  if(deck)keyboardButton(actions,"xr-remove","删除组",()=>{confirm.hidden=false;footer.hidden=true;back.focus()})
-  keyboardButton(actions,"xr-cancel","取消",()=>this.close())
+  if(deck)keyboardButton(actions,"xr-remove",t("删除组","Delete group"),()=>{confirm.hidden=false;footer.hidden=true;back.focus()})
+  keyboardButton(actions,"xr-cancel",t("取消","Cancel"),()=>this.close())
   const commit=()=>{
    const name=field.value.trim()
    let msg=""
-   if(!name)msg="请填写组名"
-   else if(p.s.decks.some(g=>g.id!==deck?.id&&g.name.toLocaleLowerCase()===name.toLocaleLowerCase()))msg="已有同名背诵组，请换一个名字"
+   if(!name)msg=t("请填写组名","Enter a group name.")
+   else if(p.s.decks.some(g=>g.id!==deck?.id&&g.name.toLocaleLowerCase()===name.toLocaleLowerCase()))msg=t("已有同名背诵组，请换一个名字","This name is already in use. Choose another.")
    if(msg){error.textContent=msg;error.hidden=false;field.focus();return}
    p.commitGroup(deck,name,notes,selected)
    this.close()
   }
-  const ok=keyboardButton(actions,"mod-cta xr-save",deck?"保存":"创建",commit)
+  const ok=keyboardButton(actions,"mod-cta xr-save",deck?t("保存","Save"):t("创建","Create"),commit)
   const confirm=el(root,"xr-actions xr-confirm");confirm.hidden=true
-  el(confirm,"xr-tally","只删除分组，保留笔记和打卡记录。")
+  el(confirm,"xr-tally",t("只删除分组，保留笔记和打卡记录。","Delete this group? Your notes and progress will be kept."))
   const buttons=el(confirm,"xr-action-buttons")
-  const back=keyboardButton(buttons,"xr-cancel","取消",()=>{confirm.hidden=true;footer.hidden=false})
-  keyboardButton(buttons,"mod-warning","确认删除",()=>{if(deck)p.deleteGroup(deck.id);this.close()})
+  const back=keyboardButton(buttons,"xr-cancel",t("取消","Cancel"),()=>{confirm.hidden=true;footer.hidden=false})
+  keyboardButton(buttons,"mod-warning",t("确认删除","Delete"),()=>{if(deck)p.deleteGroup(deck.id);this.close()})
   let visible=[],chosen=false
   const update=()=>{
    const n=[...selected].reduce((sum,path)=>sum+(stats.get(path)?.n||0),0)
-   tally.textContent="已选 "+selected.size+" 章 · "+n+" 题"
+   tally.textContent=t("已选 "+selected.size+" 章 · "+n+" 题",selected.size+" selected · "+n+(n===1?" question":" questions"))
    only.setAttribute("aria-pressed",String(chosen))
-   bulk.textContent=visible.length&&visible.every(c=>selected.has(c.path))?"取消全选":"全选"
+   bulk.textContent=visible.length&&visible.every(c=>selected.has(c.path))?t("取消全选","Deselect all"):t("全选","Select all")
    bulk.disabled=!visible.length
   }
   const draw=()=>{
    const term=filter.value.trim().toLowerCase()
    visible=notes.filter(c=>(!chosen||selected.has(c.path))&&c.path.toLowerCase().includes(term))
    list.replaceChildren()
-   if(!visible.length)el(list,"xr-empty",!notes.length?"还没有可加入的章节":term?"没有匹配的章节":"还没有选中章节")
+   if(!visible.length)el(list,"xr-empty",!notes.length?t("还没有可加入的章节","No notes available yet"):term?t("没有匹配的章节","No matching notes"):t("还没有选中章节","No notes selected"))
    for(const c of visible){
     const label=el(list,"xr-note",null,"label");label.title=c.path
     const box=el(label,"",null,"input");box.type="checkbox";box.checked=selected.has(c.path)
@@ -475,7 +477,7 @@ class GroupDialog extends (Modal||class{}){
     el(text,"xr-note-title",name,"span")
     if(countNames.get(name)>1)el(text,"xr-loc",c.path.slice(0,-name.length-4)||"/","span")
     const ns=stats.get(c.path)
-    el(label,"xr-note-stat",ns.n+" 题","span")
+    el(label,"xr-note-stat",ns.n+t(" 题",ns.n===1?" question":" questions"),"span")
     box.onchange=()=>{
      if(box.checked)selected.add(c.path);else selected.delete(c.path)
      if(chosen)draw();else update()
@@ -526,11 +528,107 @@ function setGuidePref(plugin,name,value){
   else localStorage.setItem(plugin.app.vault.getName()+":"+key,JSON.stringify(value))
  }catch{/* In-memory preferences still work. */}
 }
+// Prefer the app's UI language. A locale is a better signal than a time zone.
+function resolveGuideLanguage(mode){
+ if(mode==="zh"||mode==="en")return mode
+ for(const read of [()=>getLanguage?.(),()=>globalThis.document?.documentElement?.lang,
+                     ()=>globalThis.navigator?.languages?.[0],()=>globalThis.navigator?.language]){
+  try{
+   const tag=read()?.trim().toLowerCase().replace(/_/g,"-")
+   if(!tag||tag==="und"||!/^[a-z]{2,3}(?:-[a-z0-9]{1,8})*$/.test(tag))continue
+   return tag.split("-")[0]==="zh"?"zh":"en"
+  }catch{/* A host with no language API can still supply the document locale. */}
+ }
+ return "en"
+}
 function setupGuide(plugin){
- const lang=getGuidePref(plugin,"language")
- const system=getLanguage?.()||document.documentElement.lang||globalThis.navigator?.language||"zh"
- plugin.guideLang=["en","zh"].includes(lang)?lang:(/^zh/i.test(system)?"zh":"en")
+ const stored=getGuidePref(plugin,"language")
+ plugin.guideMode=["zh","en"].includes(stored)?stored:"auto"
+ plugin.guideLang=resolveGuideLanguage(plugin.guideMode)
  plugin.offerGuide=!getGuidePref(plugin,"offered")
+ plugin.guideBlocks=new Set()
+ plugin.registerMarkdownCodeBlockProcessor?.("question-review-guide",(source,host,ctx)=>{
+  // Only an explicitly empty guide block opts in. Never hide code a user wrote.
+  if(source.trim()){el(host,"",source,"pre");return}
+  const root=el(host,"xr-demo-guide",null,"section")
+  const render=()=>renderDemoGuide(root,plugin)
+  plugin.guideBlocks.add(render)
+  if(MarkdownRenderChild&&ctx?.addChild){
+   const owner=new MarkdownRenderChild(host)
+   owner.register(()=>plugin.guideBlocks.delete(render))
+   ctx.addChild(owner)
+  }
+  render()
+ })
+ if(globalThis.window&&plugin.registerDomEvent)plugin.registerDomEvent(window,"languagechange",()=>{
+  if(plugin.guideMode==="auto")setGuideMode(plugin,"auto",false)
+ })
+}
+function setGuideMode(plugin,mode,persist=true){
+ plugin.guideMode=mode
+ if(persist)setGuidePref(plugin,"language",mode)
+ const next=resolveGuideLanguage(mode)
+ if(plugin.guideLang===next)return
+ plugin.guideLang=next
+ for(const render of plugin.guideBlocks)render()
+ plugin.paint()
+ plugin.redraw?.()
+ const guide=plugin.dialog?.guide||plugin.dialog
+ if(guide instanceof StudyGuide&&!guide.closed){
+  guide.language=next
+  guide.render()
+ }else plugin.dialog?.refreshLanguage?.()
+}
+// These are ordinary editable notes. Localize the example when it is opened,
+// never by translating a user's file or changing the question index.
+function spaceExample(language){
+ const zh=language==="zh"
+ const name=zh?"太空":"Space"
+ const rows=zh?[
+  ["### 哪颗行星被称为“红色星球”？","火星。"],
+  ["Q：地球唯一的天然卫星是什么？","月球。"],
+  ["问：离地球最近的恒星是哪颗？","太阳。"],
+  ["Q: 阳光从太阳到达地球大约需要多久？","约 8 分 20 秒。"],
+  ["#### 太阳系中哪颗行星离太阳最远？","海王星。"]
+ ]:[
+  ["### Which planet is known as the Red Planet?","Mars."],
+  ["Q：What is Earth's only natural satellite?","The Moon."],
+  ["Ask: Which star is closest to Earth?","The Sun."],
+  ["Q: How long does sunlight take to reach Earth?","About 8 minutes and 20 seconds."],
+  ["#### Which planet is farthest from the Sun?","Neptune."]
+ ]
+ const text=[zh?"## 太阳系":"## The Solar System",...rows.map(pair=>pair.join("\n")),
+  "```question-review-guide\n```\n"].join("\n\n")
+ return {name,text}
+}
+function renderDemoGuide(root,plugin){
+ const t=(zh,en)=>plugin.guideLang==="zh"?zh:en
+ root.replaceChildren()
+ root.lang=plugin.guideLang
+ const title=t("试一试","Try it")
+ root.setAttribute("aria-label",title)
+ const head=el(root,"xr-demo-head")
+ el(head,"",title,"strong")
+ keyboardButton(head,"xr-demo-open",t("操作速查","Quick guide"),()=>plugin.openGuide())
+ const list=el(root,"xr-demo-list",null,"dl")
+ function tip(label,...parts){
+  el(list,"",label,"dt")
+  const copy=el(list,"",null,"dd")
+  for(const [i,part] of parts.entries()){
+   if(i%2)el(copy,"",part,"code")
+   else copy.append(part)
+  }
+ }
+ tip(t("打卡与撤销","Check in"),
+     t("点题末第一格记为已背。再点最右边的对勾，撤销一次。",
+       "Click the first mark after a question to count it as done. Click the last checkmark to undo."))
+ tip(t("识别更多题","Find questions"),
+     t("在背诵设置里选中 ","In review settings, select "),"H4",
+     t("，把 "," and add "),t("问：","Ask:"),t(" 加到行首前缀。先看题数变化，再决定是否保存。",
+       " to the prefixes. Preview the count before saving."))
+ tip(t("只展示文字","Show as text"),
+     t("行首写 ","Start a line with "),"Q\\:",t("，阅读时会显示为 "," to display "),"Q:",
+     t("，不会生成打卡项。"," without creating a question."))
 }
 function hideOffer(plugin){
  if(!plugin.offerGuide)return
@@ -644,6 +742,7 @@ class StudyGuide extends (Modal||class{}){
  onClose(){
   this.closed=true
   if(this.p.dialog===this)this.p.dialog=null
+  else if(this.p.dialog?.guide===this)this.p.dialog.refreshLanguage()
   this.contentEl.replaceChildren()
  }
  render(){
@@ -655,18 +754,35 @@ class StudyGuide extends (Modal||class{}){
   const langs=el(this.titleEl,"xr-h-langs",null,"span")
   langs.setAttribute("role","group")
   langs.setAttribute("aria-label",t("教程语言","Guide language"))
-  for(const [code,name] of [["zh","中文"],["en","English"]]){
+  for(const [code,name] of [["auto",t("自动","Auto")],["zh","中文"],["en","English"]]){
    const b=keyboardButton(langs,"xr-h-lang",name,()=>{
-    if(this.language===code)return
-    this.language=this.p.guideLang=code
-    setGuidePref(this.p,"language",code)
-    this.render()
+    if(this.p.guideMode===code)return
+    const before=this.language
+    setGuideMode(this.p,code)
+    if(before===this.p.guideLang)this.render()
     this.titleEl.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true})
    })
-   b.lang=code
-   b.setAttribute("aria-pressed",String(code===this.language))
+   b.dataset.mode=code
+   b.lang=code==="auto"?this.language:code
+   b.setAttribute("aria-pressed",String(code===this.p.guideMode))
+   if(code==="auto")b.title=t("跟随 Obsidian 或系统语言","Follow Obsidian or system language")
   }
   const question=guideRow(root,"heading-3",t("写一道题","Write a question"),null)
+  const example=keyboardButton(question.line,"xr-space-open",t("打开太空示例","Open Space example"),async()=>{
+   if(example.disabled)return
+   example.disabled=true
+   try{
+    await this.p.openSpaceDemo()
+    if(this.closed)return
+    const parent=this.p.dialog
+    this.close()
+    if(parent?.guide===this&&!parent.parts.some(part=>part.changed()))parent.close()
+   }catch{
+    example.disabled=false
+    example.textContent=t("打开失败，重试","Could not open. Retry")
+   }
+  })
+  example.title=t("首次打开会在当前库创建示例笔记","Creates a sample note in this vault on first use")
   const {levels,prefixes}=matchingRules(this.p.s.options)
   if(levels.length){
    question.desc.append(t("用标题写题目，行首输入 ","Start a heading with "))
@@ -690,7 +806,7 @@ class StudyGuide extends (Modal||class{}){
    el(question.desc,"","`"+prefixes[0]+"`","code")
   }
   this.create=guideRow(root,"folder-plus",t("新建背诵组","Create a group"),
-   t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, click +, name the group, select notes and click Create."))
+   t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, select New group, name the group, select notes and confirm."))
   this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
    t("点右下角的分组按钮，再点组名。一篇笔记可加入多个组，打卡记录共用。","Open the group picker at the bottom right and choose a group. Progress is shared across groups."))
   const practice=guideRow(root,"square-check",t("打卡与撤销","Mark a review or undo it"),
@@ -789,7 +905,7 @@ function preferenceRow(root,title){
 }
 preferenceSections.push({
  order:10,css:"xr-match-prefs",
- build(root,p,t,validate){
+ build(root,p,t,validate,saved){
   const initial=matchingRules(p.s.options)
   let draft=initial,timer,pending=false,approvalVersion
   const changed=()=>JSON.stringify(initial)!==JSON.stringify(draft)
@@ -864,13 +980,28 @@ preferenceSections.push({
    update()
   }
   prefixes.oninput=()=>update(true)
-  load(initial)
-  return {valid,check:preview,changed,reindex:patch=>p.applyMatching(draft,patch),dispose:()=>clearTimeout(timer)}
+  if(saved){
+   load(saved.rules)
+   prefixes.value=saved.text
+   if(!warning.hidden&&saved.approved===p.version)confirm.checked=true
+  }else load(initial)
+  return {snapshot:()=>({rules:draft,text:prefixes.value,approved:confirm.checked?approvalVersion:null}),
+   valid,check:preview,changed,reindex:patch=>p.applyMatching(draft,patch),dispose:()=>clearTimeout(timer)}
  }
 })
 class ReviewPreferences extends (Modal||class{}){
  constructor(p){super(p.app);this.p=p}
- onOpen(){
+ onOpen(){this.render()}
+ refreshLanguage(){
+  if(this.closed||this.busy||this.modalEl.lang===this.p.guideLang)return
+  const snapshot=this.parts.map(part=>part.snapshot())
+  const top=this.body.scrollTop
+  for(const part of this.parts)part.dispose?.()
+  this.contentEl.replaceChildren()
+  this.render(snapshot)
+  this.body.scrollTop=top
+ }
+ render(snapshot=[]){
   const p=this.p,root=this.contentEl
   const language=p.guideLang
   const t=(zh,en)=>language==="zh"?zh:en
@@ -898,7 +1029,7 @@ class ReviewPreferences extends (Modal||class{}){
   this.message=message
   for(const section of [...preferenceSections].sort((a,b)=>a.order-b.order)){
    const host=el(body,"xr-pref-section "+section.css,null,"section")
-   parts.push(section.build(host,p,t,validate))
+   parts.push(section.build(host,p,t,validate,snapshot[parts.length]))
   }
   validate()
  }
@@ -969,9 +1100,9 @@ function styleChecks(node,value){
 }
 preferenceSections.push({
  order:20,css:"xr-look-prefs",
- build(root,p,t,validate){
+ build(root,p,t,validate,saved){
   const original=checkmarkLook(p.s.options.appearance)
-  let draft=checkmarkLook(original),round=3
+  let draft=checkmarkLook(saved?.draft||original),round=saved?.round??3
   preferenceHeader(root,t("打卡外观","Checkmarks"),"xr-look-reset",()=>{
    draft=checkmarkLook(lookDefaults)
    render()
@@ -1031,7 +1162,7 @@ preferenceSections.push({
    validate()
   }
   render()
-  return {valid:()=>true,changed:()=>JSON.stringify(original)!==JSON.stringify(draft),
+  return {snapshot:()=>({draft,round}),valid:()=>true,changed:()=>JSON.stringify(original)!==JSON.stringify(draft),
    apply:patch=>{patch.appearance=checkmarkLook(draft)}}
  }
 })
@@ -1039,12 +1170,12 @@ preferenceSections.push({
 class Options extends (PluginSettingTab||class{}){
  constructor(app,plugin){super(app,plugin);this.p=plugin}
  display(){
-  const p=this.p,o=p.s.options,root=this.containerEl
+  const p=this.p,o=p.s.options,root=this.containerEl,t=localText(p)
   root.empty()
-  new Setting(root).setName("背诵设置").addButton(b=>b.setButtonText("打开设置").onClick(()=>p.openPreferences()))
+  new Setting(root).setName(t("背诵设置","Review settings")).addButton(b=>b.setButtonText(t("打开设置","Open settings")).onClick(()=>p.openPreferences()))
   const update=(k,v)=>{o[k]=v;p.save(true)}
-  new Setting(root).setName("自动加入").addDropdown(d=>d.addOptions(Object.fromEntries([[0,"手动加入"],...p.s.decks.map(g=>[g.id,g.name])])).setValue(String(o.autoGroup)).onChange(v=>update("autoGroup",Number(v))))
-  for(const [k,title,hint] of [["omitSections","跳过的小节","标题及下属内容均不统计。多个标题用逗号隔开。"],["omitFiles","忽略的文件名关键词","多个关键词用逗号隔开。"]]){
+  new Setting(root).setName(t("自动加入","Default review group")).addDropdown(d=>d.addOptions(Object.fromEntries([[0,t("手动加入","Add manually")],...p.s.decks.map(g=>[g.id,g.name])])).setValue(String(o.autoGroup)).onChange(v=>update("autoGroup",Number(v))))
+  for(const [k,title,hint] of [["omitSections",t("跳过的小节","Skipped sections"),t("标题及下属内容均不统计。多个标题用逗号隔开。","Exclude each heading and its contents. Separate headings with commas.")],["omitFiles",t("忽略的文件名关键词","Ignored filenames"),t("多个关键词用逗号隔开。","Separate keywords with commas.")]]){
    new Setting(root).setName(title).setDesc(hint).addText(t=>{
     t.setValue(o[k]);t.inputEl.onchange=()=>update(k,t.getValue().trim()||defaults[k])
    })
@@ -1061,8 +1192,9 @@ module.exports=class Study extends Plugin{
    const tracked=Object.keys(this.s.marks).length||Object.keys(this.s.skip).length
    this.s.options.matching=matchingRules(tracked?legacyMatching:undefined)
   }
-  setupGroups(this.s)
   setupGuide(this)
+  if(!stored.decks&&!stored.options?.first&&this.guideLang==="en")this.s.options.first="Main"
+  setupGroups(this.s)
   this.seq=0;this.raw=new Map();this.items=[];this.idx=new Map();this.version=0;this.queue=Promise.resolve()
   this.bar=this.addStatusBarItem();this.bar.classList.add("xr-status")
   const w=this.app.workspace,v=this.app.vault,cache=this.app.metadataCache
@@ -1171,13 +1303,15 @@ module.exports=class Study extends Plugin{
   this.save(true)
  }
  documentChoices(c){
+  const t=localText(this)
   const mode=this.s.documents[c.path],out=[]
-  if(mode!==false)out.push(["本文全部纳入背诵","list-checks",()=>this.setDocument(c,false)])
-  if(mode!==true)out.push(["本文全部免背","list-minus",()=>this.setDocument(c,true)])
-  if(mode!=null)out.push(["按小节和条目管理","list-tree",()=>this.setDocument(c,null)])
+  if(mode!==false)out.push([t("本文全部纳入背诵","Include this entire note"),"list-checks",()=>this.setDocument(c,false)])
+  if(mode!==true)out.push([t("本文全部免背","Skip this entire note"),"list-minus",()=>this.setDocument(c,true)])
+  if(mode!=null)out.push([t("按小节和条目管理","Use section and question settings"),"list-tree",()=>this.setDocument(c,null)])
   return out
  }
  choices(c,row){
+  const t=localText(this)
   if(!c||!row)return []
   const out=[]
   const section=row.level===2&&row.sectionKey
@@ -1185,8 +1319,8 @@ module.exports=class Study extends Plugin{
   if(!c.def){
    if(c.blocked)return out
    if(c.qs.length){
-    for(const deck of this.s.decks)out.push(["将本章加入"+deck.name,"book-open",()=>this.toggleFile(c.path,deck.id)])
-    out.push(["新建背诵组","plus",()=>this.editGroup(null,c)])
+    for(const deck of this.s.decks)out.push([t("将本章加入","Add note to ")+deck.name,"book-open",()=>this.toggleFile(c.path,deck.id)])
+    out.push([t("新建背诵组","New review group"),"plus",()=>this.editGroup(null,c)])
    }
    return out
   }
@@ -1194,18 +1328,18 @@ module.exports=class Study extends Plugin{
   if(section&&!row.ambiguousSection){
    const mode=this.s.sections[section]
    if(mode!==false||this.s.legacySections[section])
-    out.push(["本节全部纳入背诵","list-checks",()=>this.setSection(c,row,false)])
+    out.push([t("本节全部纳入背诵","Include this entire section"),"list-checks",()=>this.setSection(c,row,false)])
    if(mode!==true||this.s.legacySections[section])
-    out.push(["本节全部免背","list-minus",()=>this.setSection(c,row,true)])
-   if(mode!=null)out.push(["按条目管理","list-tree",()=>this.setSection(c,row,null)])
+    out.push([t("本节全部免背","Skip this entire section"),"list-minus",()=>this.setSection(c,row,true)])
+   if(mode!=null)out.push([t("按条目管理","Use question settings"),"list-tree",()=>this.setSection(c,row,null)])
   }
   if(row.key&&!row.conflict){
    if(this.overall(row)==null){
     const off=this.skipped(row)
-    out.push([off?"纳入此题":"免背此题",off?"circle-plus":"circle-minus",()=>this.setQuestion(row,!off)])
+    out.push([off?t("纳入此题","Include this question"):t("免背此题","Skip this question"),off?"circle-plus":"circle-minus",()=>this.setQuestion(row,!off)])
    }else if(!section){
     const parent=c.entries.find(r=>r.line===row.sectionLine)
-    if(parent)out.push(["本节按条目管理","list-tree",()=>this.setSection(c,parent,null)])
+    if(parent)out.push([t("本节按条目管理","Use question settings for this section"),"list-tree",()=>this.setSection(c,parent,null)])
    }
   }
   return out
@@ -1424,6 +1558,22 @@ module.exports=class Study extends Plugin{
  }
  quickGroup(){this.showGroup("pick",null,this.activeItem())}
  editGroup(deck=null,seed=null){this.showGroup("edit",deck,seed)}
+ async openSpaceDemo(){
+  const {vault,workspace}=this.app
+  const {name,text}=spaceExample(this.guideLang)
+  // Reuse an untouched example. Leave namesakes and edited copies alone.
+  let file
+  for(let n=1;;n++){
+   const path=name+(n===1?"":" "+n)+".md"
+   file=vault.getAbstractFileByPath(path)
+   if(!file){file=await vault.create(path,text);break}
+   if(file.extension==="md"&&revision(await vault.cachedRead(file)).trimEnd()===text.trimEnd())break
+  }
+  const open=workspace.getLeavesOfType("markdown").find(leaf=>leaf.view.file===file)
+  if(open)await workspace.revealLeaf(open)
+  else await workspace.getLeaf("tab").openFile(file,{active:true,state:{mode:"preview"}})
+  return file
+ }
  openPreferences(){
   if(this.dialog)return
   hideOffer(this)
@@ -1439,8 +1589,8 @@ module.exports=class Study extends Plugin{
  registerGroups(){
   if(!this.addCommand)return
   const callbacks=[()=>this.quickGroup(),()=>this.editGroup(null,this.activeItem()),()=>this.showGroup("pick",null,null)]
-  guideCommands.forEach(({id,name,keys},i)=>{
-   const command={id,name,callback:callbacks[i]}
+  guideCommands.forEach(({id,name,en,keys},i)=>{
+   const command={id,name:name+" / "+en,callback:callbacks[i]}
    if(keys)command.hotkeys=keys.map(k=>({...k,modifiers:[...k.modifiers]}))
    this.addCommand(command)
   })
@@ -1459,7 +1609,7 @@ module.exports=class Study extends Plugin{
   for(const {id,name} of this.s.decks){
    if(this.groupCommands.has(id))continue
    this.groupCommands.set(id,name)
-   this.addCommand({id:"toggle-group-"+id,name:"将当前章加入或移出「"+name+"」",checkCallback:checking=>{
+   this.addCommand({id:"toggle-group-"+id,name:localText(this)("将当前章加入或移出「"+name+"」","Toggle this note in "+name),checkCallback:checking=>{
     const c=this.activeItem()
     if(!c)return false
     if(!checking)this.toggleFile(c.path,id)
@@ -1511,10 +1661,11 @@ module.exports=class Study extends Plugin{
   }
  }
  fileMenu(item,file){
+  const t=localText(this)
   const folder=file.extension!=="md",path=file.path
   const c=this.idx.get(path)
   if(!folder&&(!c?.qs.length||c.blocked))return
-  item.setTitle("背诵分组").setIcon("book-open-check")
+  item.setTitle(t("背诵分组","Review groups")).setIcon("book-open-check")
   const sub=item.setSubmenu?.()
   if(!sub){item.onClick(()=>this.showGroup("pick",null,c));return}
   const ids=folder?this.folderGroups(path):c.members
@@ -1532,16 +1683,17 @@ module.exports=class Study extends Plugin{
    sub.addSeparator?.()
    this.addChoices(sub,this.documentChoices(c))
   }
-  if(!folder)sub.addItem(it=>it.setTitle("新建背诵组").setIcon("plus").onClick(()=>this.editGroup(null,c)))
+  if(!folder)sub.addItem(it=>it.setTitle(t("新建背诵组","New review group")).setIcon("plus").onClick(()=>this.editGroup(null,c)))
   sub.addSeparator?.()
-  sub.addItem(it=>it.setTitle("忽略").onClick(()=>this.assign(path,folder,0)))
-  sub.addItem(it=>it.setTitle("跟随默认设置").onClick(()=>this.assign(path,folder,null)))
+  sub.addItem(it=>it.setTitle(t("忽略","Ignore")).onClick(()=>this.assign(path,folder,0)))
+  sub.addItem(it=>it.setTitle(t("跟随默认设置","Use default group")).onClick(()=>this.assign(path,folder,null)))
  }
  panels(p){
   const head=el(p,"xr-group-head")
-  el(head,"","背诵组","span")
+  const zh=this.guideLang==="zh"
+  el(head,"",zh?"背诵组":"Review groups","span")
   guideEntry(this,head)
-  keyboardButton(head,"xr-new","＋ 新建组",()=>this.editGroup())
+  keyboardButton(head,"xr-new",zh?"＋ 新建组":"＋ New group",()=>this.editGroup())
   const list=el(p,"xr-decks")
   for(const deck of this.s.decks)this.panel(list,deck)
  }
@@ -1549,12 +1701,14 @@ module.exports=class Study extends Plugin{
   const cs=this.items.filter(c=>c.members.includes(deck.id))
   const {n,d,rounds}=this.stats(cs)
   const box=keyboardButton(p,"xr-block","",()=>this.editGroup(deck))
-  box.title="管理「"+deck.name+"」 · "+cs.length+" 章 · 剩 "+(n-d)+" 题"
+  const zh=this.guideLang==="zh"
+  box.title=zh?"管理「"+deck.name+"」 · "+cs.length+" 章 · 剩 "+(n-d)+" 题":
+   "Manage "+deck.name+" · "+cs.length+" notes · "+(n-d)+" left"
   box.setAttribute("aria-label",box.title)
   const row=el(box,"xr-row",null,"span")
   el(row,"xr-title",deck.name,"span")
   el(row,"xr-count",d+" / "+n+"　"+(n?Math.round(d/n*100):0)+"%","span")
-  el(row,"xr-manage","管理","span")
+  el(row,"xr-manage",zh?"管理":"Manage","span")
   const track=el(box,"xr-track",null,"span")
   styleChecks(track,this.s.options.appearance)
   rounds.forEach((a,j)=>{
@@ -1585,8 +1739,9 @@ module.exports=class Study extends Plugin{
   else leaf.setEphemeralState?.({line,focus:false})
  }
  controls(p,q,editor){
+  const t=localText(this)
   if(q.conflict){
-   const warning=btn(p,"⚠","题目重复，请检查",()=>this.goToPeer(q,p,editor))
+   const warning=btn(p,"⚠",t("题目重复，请检查","Duplicate question. Click to find the other copy."),()=>this.goToPeer(q,p,editor))
    warning.className="xr-conflict"
    if(setIcon&&warning.nodeType)setIcon(warning,"triangle-alert")
    return
@@ -1596,15 +1751,16 @@ module.exports=class Study extends Plugin{
   const wrap=el(p,"xr-ctrl",null,"span"),k=this.mark(q),off=this.skipped(q)
   styleChecks(wrap,this.s.options.appearance)
   if(!off)colors.forEach((color,j)=>{
-   const b=btn(wrap,k>j?"✓":"",k===j+1?"撤销第 "+k+" 次":"记为 "+(j+1)+" 次",()=>{
+   const b=btn(wrap,k>j?"✓":"",k===j+1?t("撤销第 "+k+" 次","Undo review "+k):t("记为 "+(j+1)+" 次","Mark review "+(j+1)),()=>{
     if(!this.valid(q)||this.skipped(q)||this.mark(q)!==k)return
     this.s.marks[q.key]=nextRound(k,j+1);this.save()
    })
    b.style.setProperty("--xr-color",color);b.setAttribute("aria-pressed",String(k>j))
   })
-  if(overall==null)btn(wrap,off?"恢复":"−",off?"恢复此题":"免背此题",()=>{this.setQuestion(q,!off)}).classList.add("xr-skip")
+  if(overall==null)btn(wrap,off?t("恢复","Restore"):"−",off?t("恢复此题","Include this question"):t("免背此题","Skip this question"),()=>{this.setQuestion(q,!off)}).classList.add("xr-skip")
  }
  paint(){
+  const t=localText(this)
   if(this.dead)return
   this.obs.disconnect()
   const w=this.app.workspace
@@ -1616,7 +1772,7 @@ module.exports=class Study extends Plugin{
    if(key===null)return
    node=el(p,cls,null,cls==="xr-inline"||cls==="xr-section-count"?"span":"div");node.xrKey=key;if(before)p.insertBefore(node,before);fn(node)
   }
-  const signature=String(this.version)+"|"
+  const signature=this.version+"|"+this.guideLang+"|"
   for(const l of w.getLeavesOfType("file-explorer")){
    const root=l.view.containerEl;if(!root)continue
    const host=root.querySelector(".nav-files-container")?.parentElement||l.view.contentEl||root
@@ -1627,7 +1783,7 @@ module.exports=class Study extends Plugin{
     const c=this.idx.get(f.dataset.path),g=c?.qs.length&&this.group(c)
     f.classList.toggle("xr-muted",!!c?.qs.length&&!g)
     sync(f,"xr-badge",g?signature+c.id:null,p=>{
-     const {n,d}=this.stats([c]);p.textContent=d+"/"+n;p.title="已背 "+d+" · 剩余 "+(n-d)
+     const {n,d}=this.stats([c]);p.textContent=d+"/"+n;p.title=t("已背 "+d+" · 剩余 "+(n-d),d+" done · "+(n-d)+" left")
      if(n&&n===d)p.classList.add("xr-full")
     })
    }
@@ -1641,7 +1797,7 @@ module.exports=class Study extends Plugin{
    const c=this.idx.get(view.file?.path),g=c?.def,reading=view.getMode()==="preview"
    root.classList.toggle("xr-study",!!c?.qs.length)
    watch.add(root)
-   if(c&&g&&c.qs.length&&c.path===current){const {n,d}=this.stats([c]);status="本章  "+d+" / "+n+"　剩 "+(n-d)+" 题"}
+   if(c&&g&&c.qs.length&&c.path===current){const {n,d}=this.stats([c]);status=t("本章  "+d+" / "+n+"　剩 "+(n-d)+" 题",d+" / "+n+" · "+(n-d)+" left")}
    if(!reading)continue
    if(root.xrPrefixKey!==prefixKey){
     for(const node of root.querySelectorAll(".markdown-preview-view .xr-qline")){
@@ -1691,7 +1847,7 @@ module.exports=class Study extends Plugin{
     }
     h.classList.toggle("xr-question",!!q)
     h.classList.toggle("xr-dim",!!(g&&q&&(this.mark(q)||this.skipped(q))))
-    sync(h,"xr-inline",g&&q?JSON.stringify([q.key,q.line,this.version,this.mark(q),this.skipped(q),this.overall(q)]):null,p=>this.controls(p,q))
+    sync(h,"xr-inline",g&&q?JSON.stringify([q.key,q.line,signature,this.mark(q),this.skipped(q),this.overall(q)]):null,p=>this.controls(p,q))
    }
   }
   for(const leaf of w.getLeavesOfType("outline")){
@@ -1709,20 +1865,21 @@ module.exports=class Study extends Plugin{
     sync(node,"xr-section-count",count||null,p=>{p.textContent=count})
    }
   }
-  const text=this.error?"进度未保存，请检查文件权限":status
+  const text=this.error?t("进度未保存，请检查文件权限","Could not save progress. Check file permissions."):status
   const active=this.idx.get(current)
   sync(this.bar,"xr-foot",active&&(active.qs.length||active.manual)?signature+active.id+text:null,p=>{
-   if(text||active.blocked)el(p,"",text||"已忽略","span")
+   if(text||active.blocked)el(p,"",text||t("已忽略","Ignored"),"span")
    if(active.blocked)return
    const names=this.s.decks.filter(g=>active.members.includes(g.id)).map(g=>g.name)
-   const button=keyboardButton(p,"xr-open",names.length?names[0]+(names.length>1?" +"+(names.length-1):"")+" ⌄":"加入背诵组",()=>this.quickGroup())
-   button.title=names.length?"当前分组 · "+names.join("、"):"选择背诵组"
+   const button=keyboardButton(p,"xr-open",names.length?names[0]+(names.length>1?" +"+(names.length-1):"")+" ⌄":t("加入背诵组","Add to group"),()=>this.quickGroup())
+   button.title=names.length?t("当前分组 · ","Groups · ")+names.join(t("、",", ")):t("选择背诵组","Choose a group")
    button.setAttribute("aria-label",button.title)
   })
   for(const r of watch)this.obs.observe(r,{childList:true,subtree:true})
  }
  onunload(){
   this.dialog?.close()
+  this.guideBlocks.clear()
   this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
   document.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
   document.querySelectorAll(".xr-qline").forEach(x=>x.replaceWith(...x.childNodes))
