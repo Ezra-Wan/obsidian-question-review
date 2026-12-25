@@ -4,7 +4,7 @@
 
 ## 开发版
 
-当前分支为 `3.3.0-dev.1`。`main` 保留稳定版，`develop` 集成两个功能分支。`feat/question-matching` 负责识别规则，`feat/checkmark-appearance` 负责打卡样式。
+`develop` 当前版本为 `3.3.0-dev.2`。`main` 保留稳定版。
 
 试用开发版时，请在测试库里使用 `develop` 的三个插件文件。开发版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请同时恢复升级前备份的 `data.json`。
 
@@ -20,7 +20,7 @@
 
 ## 写题与复习
 
-默认使用三级标题，或在普通段落行首写 `Q：`（全角冒号）。例如
+新库默认识别三级标题和普通段落行首的 `Q:`、`Q：`。冒号后要有题干，是否加空格都可以。单独的 `Q`、`Q1`、`Question` 和句中出现的 `Q:` 不触发打卡。
 
 ```markdown
 ## 植物
@@ -32,7 +32,20 @@
 Q：植物主要通过什么器官吸收土壤里的水分？
 
 根。
+
+Q: Which gas do leaves absorb during photosynthesis?
+
+Carbon dioxide.
+
+Q\: 这行展示写法，不计入进度。
+`Q：` 这一行也只作示例。
 ```
+
+在阅读模式下，上面的笔记应当出现三套打卡标记。点击第三题末尾的第一格，完成数加一。再点同一格撤销。
+
+**只展示文字**　半角冒号前加反斜杠，写成 `Q\:`，阅读时显示为 `Q:`。两种前缀都可以用反引号包住，例如 `` `Q：` ``。行首写成 `\Q:` 会保留反斜杠。
+
+**Quick start**　Start a question with `### `, `Q:` or `Q：`. Write the answer below. Click the first mark to count a question as done. Click the last checked mark to undo. To show a literal prefix, write `Q\:` or wrap the prefix in backticks. Open the settings icon beside the review groups to change matching rules and colors.
 
 - **自测**　用 Obsidian 的标题折叠收起答案。第一格打勾即计为已背，第二、第三格记录复习次数。再次点击当前最后一格可撤销一次。
 - **分组**　点击侧栏「新建组」或按 `Alt+G` 打开当前文档的分组菜单。一个文档可加入多个组，组之间共享同一道题的进度。
@@ -40,6 +53,8 @@ Q：植物主要通过什么器官吸收土壤里的水分？
 - **查看进度**　计数表示「已背题数 / 应背题数」。免背题不进入分母。进度条的三层颜色分别表示至少完成一、二、三遍的题量。
 
 ## 背诵设置
+
+已有的自定义规则会保留。未配置规则但有打卡或单题免背记录的旧库会沿用 `###` 和 `Q：`。要启用新默认值，在「题目识别」点「恢复默认」，核对题数和重名提示后保存。也可直接在原前缀后补上 `, Q:`，保留自选的标题级别。
 
 点击左侧「背诵组」旁的设置按钮，或在命令面板中搜索「背诵设置」。窗口右上角的「？操作速查」提供中英文说明和当前快捷键。
 
