@@ -2,15 +2,15 @@
 
 在 Obsidian 笔记里折叠答案、逐题打卡，按小节、文档和背诵组查看复习进度。适合用长答案自测，复习顺序和次数由自己决定。
 
-## 开发分支
+## 3.3.0-preview.2 · 本地预览
 
-本分支基于 `3.3.0-preview.1`。启用插件后可以直接使用，想试一遍打卡和分组时再打开示例。
+启用插件后可以直接使用。点击左侧「背诵组」旁的设置按钮，会跳到 Obsidian 设置里的「逐题背诵」页面。
 
 ## 试用太空示例
 
-点击左侧「背诵组」旁的设置按钮，在「背诵设置」右上角选择「打开太空示例」。也可以在命令面板直接搜索「打开太空示例」。以前给「操作速查」设置的快捷键会直接打开示例。
+点击「背诵设置」右上角的「操作速查」，或在命令面板搜索「打开太空示例」。以前给「操作速查」设置的快捷键仍然有效。
 
-第一次打开时，插件会在当前库的根目录创建一篇可编辑的笔记。五道题中，默认有三道可以打卡。笔记下方的教程会带你试一次打卡和撤销，再用 H4 和行首前缀识别另外两道。中文示例用 `问：`，英文示例用 `Question:`。示例中的打卡会计入进度，修改识别规则也会影响当前库的其他笔记。
+第一次打开时，插件会在当前库的根目录创建一篇可编辑的笔记。五道题中，默认有三道可以打卡。笔记下方的教程会带你试一次打卡和撤销，再用 H4 和行首前缀识别另外两道。中文示例用 `问：`，英文示例用 `Question:`。题目旁的勾会计入进度，教程里的练习方格不会保存。修改识别规则会影响当前库的其他笔记。
 
 「背诵设置 → 界面语言」提供「自动」「中文」和「English」。自动模式优先跟随 Obsidian，无法读取时跟随系统语言。语言选择在当前设备立即生效，切换时保留未保存的设置草稿。
 
@@ -23,9 +23,9 @@
 ```
 ````
 
-**Try the Space example**　Choose **Review settings → Open Space example**, or run **Open Space example** from the command palette. The first time you open it, the plugin creates an editable note in your vault. Try checking off a question, then follow the steps below the five questions to enable H4 and add `Question:` to your prefixes. Reviews in the example count toward your progress. Matching rules apply across the vault.
+**Try the Space example**　Choose **Review settings → Quick guide**, or run **Open Space example** from the command palette. The first time you open it, the plugin creates an editable note in your vault. Try the practice boxes to experiment without saving. Checkmarks next to the actual questions count toward your progress. Follow the steps below the five questions to enable H4 and add `Question:` to your prefixes.
 
-**Language and hotkeys**　Open **Review settings** to switch languages or expand **Customize hotkeys**. Choose **Auto** to follow Obsidian’s language, with the system language as a fallback. Changing languages leaves your notes intact. If you had a hotkey for **Quick guide**, it now opens the example directly.
+**Language and hotkeys**　Open **Review settings** to switch languages. Choose **Auto** to follow Obsidian’s language, with the system language as a fallback. Under **Customize hotkeys**, select an action and click **Configure** to assign the shortcut in Obsidian.
 
 ## 安装预览版
 
@@ -83,18 +83,34 @@ Q\: 这行展示写法，不计入进度。
 
 已有的自定义规则会保留。未配置规则但有打卡或单题免背记录的旧库会沿用 `###` 和 `Q：`。要启用新默认值，在「题目识别」点「恢复默认」，核对题数和重名提示后保存。也可直接在原前缀后补上 `, Q:`，保留自选的标题级别。
 
-点击左侧「背诵组」旁的设置按钮，或在命令面板中搜索「背诵设置」。展开「自定义快捷键」并选择常用操作，即可查看当前绑定。点击「打开快捷键设置」后，在 Obsidian 中设置组合键。
+点击左侧「背诵组」旁的设置按钮，或在命令面板中搜索「背诵设置」。在「自定义快捷键」一栏选择常用操作，点击「配置」会直接定位到 Obsidian 快捷键设置中的对应命令。组合键由 Obsidian 管理。
 
 - **题目识别**　可同时选中 H1 至 H6 中的多个级别。行首前缀按原文匹配，区分大小写和全半角。可填 `Q：, Q:, 问：`，用中英文逗号分隔。留空关闭前缀匹配，取消所有标题级别则只按前缀识别。至少保留一种规则。
 - **识别预览**　同一题命中多条规则只统计一次，跨组计数也会去重。保存前可查看应背题数和重复题数。规则变更导致新增重名时，需确认后才能保存。
 - **打卡外观**　可选方形、圆形或仅对勾，大小可在 8 至 24 像素间调整。每一遍都能独立选色，分组进度条同步更新。点预览里的标记可以试用。
-- **保存与取消**　两个区域可以单独恢复默认值。保存后应用到当前库，取消或按 `Esc` 可放弃修改。临时关闭规则会保留没有冲突的记录。把一道题从标题改成普通前缀行时，新格式的进度单独记录。
+- **背诵范围**　可以选择自动加入的组、跳过的小节和要忽略的文件名关键词。范围、识别规则和打卡外观可以一起保存或取消。
+
+## 保留或恢复识别规则
+
+更改标题级别或行首前缀并保存后，窗口顶部会显示这次改动和应背题数的变化。你可以回到笔记里查看实际效果。提示不会倒计时关闭，重新打开 Obsidian 后仍可继续选择。
+
+- 「保留」和「×」都会先询问是否保留新规则。确认后无法再从这里恢复。
+- 「恢复原规则」会先显示恢复后的题数，再由你确认。其他设置和这期间新增的打卡会保留。
+- 第二步点击「返回」可以继续查看。处理完这次更改后，就能再次编辑识别规则。
+
+**Keep or restore matching rules**　After you save new heading levels or prefixes, the bar at the top shows the change in question count. Take as much time as you need. Both **Keep** and **×** ask before keeping the change. **Restore previous rules** shows the expected count before you confirm. This restores matching rules only. Your other settings and subsequent reviews are kept.
+
+## 删除背诵组
+
+在侧栏点击要删除的组，选择「删除组」。默认保留打卡记录。勾选「同时永久清除」后，插件会删除只属于此组的笔记的打卡记录，包括暂时停用的识别格式和待确认更改中的相关记录。仍在其他组中使用的笔记会保留进度。删除组不会删除笔记原文或免背设置。
+
+**Delete a group**　Select the group in the sidebar and click **Delete group**. Your reviews are kept by default. Select the permanent deletion option to erase review records for notes that belong only to that group. Notes shared with other groups keep their progress. The notes themselves and their exclusions are preserved.
 
 ## 重名与数据
 
 同一文档、同一父标题路径下，题干相同的题目会显示警告。点击警告可跳转到下一道重名题。题号、页码或高亮差异不一定能区分题目。不同小节可以使用相同题干。
 
-索引检测到重名后，该组题目的打卡和单题免背记录会清零，冲突期间暂停打卡。应背范围内的重名题仍计入总数。修改题干解除冲突后，重新打卡即可。整篇和整节设置保留。
+索引检测到重名后，该组题目暂停打卡，应背范围内的重名题仍计入总数。若重名由更改识别规则引起，插件会暂存受影响的打卡和单题免背记录，方便你恢复原规则。确认保留新规则后，相关记录会清除。直接编辑题目造成重名时，修改题干解除冲突后需重新打卡。整篇和整节设置保留。
 
 插件从 Markdown 识别题目，在本地插件目录的 `data.json` 中保存进度。打卡无需改写笔记。改题干或跨小节移动可能需要重新打卡。如果插件关闭期间原题被同路径、同小节、同题干的新题替换，原进度可能沿用。
 

@@ -1,7 +1,7 @@
 {
   "id": "xigai-mirror",
   "name": "逐题背诵",
-  "version": "3.3.0-preview.1",
+  "version": "3.3.0-preview.2",
   "minAppVersion": "1.7.2",
   "isDesktopOnly": true,
   "description": "在笔记中逐题打卡、分组复习，支持自定义识别规则、快捷键和中英文示例。",
