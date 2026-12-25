@@ -6,11 +6,14 @@ const tidy=s=>String(s||"").replace(/<!--[\s\S]*?-->|<\/?[^>\n]+>/g,"")
  .replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g,(_,a,b)=>b||a)
  .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/\*\*|__|==|~~|`/g,"")
  .replace(/\s+/g," ").trim()
+// Keep previously stored marks tied to the rules that created them.
+const legacyMatching={levels:[3],prefixes:["Q："]}
+const defaultPrefixes=["Q：","Q:"]
 // Keep literal markers independent of regular-expression syntax and of UI order.
 function matchingRules(options={}){
  const source=options?.matching??options??{}
  const levels=Array.isArray(source.levels)?source.levels:[3]
- const prefixes=Array.isArray(source.prefixes)?source.prefixes:["Q："]
+ const prefixes=Array.isArray(source.prefixes)?source.prefixes:defaultPrefixes
  return {
   levels:[...new Set(levels.filter(n=>Number.isInteger(n)&&n>=1&&n<=6))].sort((a,b)=>a-b),
   prefixes:[...new Set(prefixes.filter(p=>typeof p==="string"&&!/[\r\n]/.test(p)).map(p=>p.trim()).filter(Boolean))]
@@ -101,8 +104,8 @@ function analyse(file,list,s,old=legacyByFile(s)){
  const rules=matchingRules(options)
  // Migrate even currently disabled formats. Never infer an old format from a
  // question added later, or let the current preferences affect that decision.
- if(!list.pending&&old.has(path)&&options.matching){
-  const prior={...s,options:{...options,matching:null}}
+ if(!list.pending&&old.has(path)&&options.matching!==legacyMatching){
+  const prior={...s,options:{...options,matching:legacyMatching}}
   const imported=analyse(file,list,prior,old)
   if(prior.unmatched)s.unmatched=prior.unmatched
   const current=analyse(file,list,s,new Map())
@@ -144,7 +147,9 @@ function analyse(file,list,s,old=legacyByFile(s)){
   }
   row.sectionKey=section?.sectionKey??null
   row.sectionLine=section?.line
-  const prefix=marker(title,rules.prefixes)
+  // Preserve the distinction between a source marker and inline code
+  // before removing Markdown punctuation to build a canonical title.
+  const prefix=cleanPrefix(h.heading).startsWith("`")?"":marker(title,rules.prefixes)
   if(rules.levels.includes(level)||prefix){
    // Bare lines and the question heading above them are peers, not parent and child.
    const last=parents.at(-1)
@@ -229,9 +234,11 @@ function analyse(file,list,s,old=legacyByFile(s)){
  return {id:path,path,entries,qs,def:members[0]||0,manual,members,blocked,rev:list.rev,dirty}
 }
 // Isolate a Q line even when a soft line break shares its paragraph with the answer.
-function wrapPrompts(root,sources,prefixes){
+function wrapPrompts(root,sources,prefixes,note){
+ const promptLines=new Set(note.qs.filter(q=>!q.level).map(q=>q.line))
  for(const p of root.querySelectorAll(".markdown-preview-view p")){
   if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li")||p.querySelector(".xr-qline")||!prefixes.some(token=>p.textContent.includes(token)))continue
+  const source=sources.get(p)
   const rows=[[]]
   let afterBreak=false
   for(const node of Array.from(p.childNodes)){
@@ -253,9 +260,13 @@ function wrapPrompts(root,sources,prefixes){
   }
   for(const [offset,row] of rows.entries()){
    if(!row.length||!marker(row.map(node=>node.textContent).join("").trimStart(),prefixes))continue
+   // Markdown renders Q\: and an inline code span as visible Q: text.
+   // Only decorate lines that the source parser accepted.
+   if(source&&source.rev===note.rev&&!promptLines.has(source.line+offset))continue
+   const first=row.find(node=>node.textContent.trim())
+   if(first?.nodeName==="CODE")continue
    const span=p.ownerDocument.createElement("span")
    span.className="xr-qline"
-   const source=sources.get(p)
    if(source)sources.set(span,{...source,line:source.line+offset,offset})
    p.insertBefore(span,row[0]);span.append(...row)
   }
@@ -674,6 +685,10 @@ class StudyGuide extends (Modal||class{}){
    question.desc.append(t(" 开头。","."))
   }
   question.desc.append(t("答案写在下方。"," Write the answer below."))
+  if(prefixes.length){
+   question.desc.append(t("只想展示前缀时，用反引号包住它，例如 "," To show a prefix as text, use backticks, e.g. "))
+   el(question.desc,"","`"+prefixes[0]+"`","code")
+  }
   this.create=guideRow(root,"folder-plus",t("新建背诵组","Create a group"),
    t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, click +, name the group, select notes and click Create."))
   this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
@@ -1040,6 +1055,12 @@ module.exports=class Study extends Plugin{
  async onload(){
   const stored=await this.loadData()||{}
   this.s={documents:{},legacySections:{},sections:{},groups:{},folders:{},marks:{},skip:{},...stored,options:{...defaults,...stored.options}}
+  // Expanding an old vault's rules without a preview could clear duplicate
+  // progress. Retain its old scope until the user opts in via Reset or Edit.
+  if(!this.s.options.matching){
+   const tracked=Object.keys(this.s.marks).length||Object.keys(this.s.skip).length
+   this.s.options.matching=matchingRules(tracked?legacyMatching:undefined)
+  }
   setupGroups(this.s)
   setupGuide(this)
   this.seq=0;this.raw=new Map();this.items=[];this.idx=new Map();this.version=0;this.queue=Promise.resolve()
@@ -1630,7 +1651,7 @@ module.exports=class Study extends Plugin{
     }
     root.xrPrefixKey=prefixKey
    }
-   if(c?.qs.some(q=>!q.level))wrapPrompts(root,this.sourceLines,prefixes)
+   if(c?.qs.some(q=>!q.level))wrapPrompts(root,this.sourceLines,prefixes,c)
    const seen=new Map(),groups=new Map(),rendered=[]
    for(const h of root.querySelectorAll(".markdown-preview-view :is(h1,h2,h3,h4,h5,h6,.xr-qline)")){
     if(h.closest(".internal-embed,.markdown-embed,blockquote,.callout"))continue
