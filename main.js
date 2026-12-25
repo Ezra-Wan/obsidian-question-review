@@ -857,9 +857,10 @@ class ReviewPreferences extends (Modal||class{}){
  constructor(p){super(p.app);this.p=p}
  onOpen(){
   const p=this.p,root=this.contentEl
-  const t=(zh,en)=>p.guideLang==="zh"?zh:en
+  const language=p.guideLang
+  const t=(zh,en)=>language==="zh"?zh:en
   this.modalEl.classList.add("xr-modal","xr-prefs-modal")
-  this.modalEl.lang=p.guideLang
+  this.modalEl.lang=language
   root.classList.add("xr-prefs")
   this.setTitle(t("背诵设置","Review settings"))
   const help=keyboardButton(this.titleEl,"xr-guide-help",t("操作速查","Quick guide"),()=>{
@@ -902,7 +903,7 @@ class ReviewPreferences extends (Modal||class{}){
    else if(changes.length||this.p.error)await this.p.savePreferences(patch)
    if(!this.closed)this.close()
   }catch{
-   this.message.textContent=this.p.guideLang==="zh"?"保存失败，请重试":"Unable to save. Try again."
+   this.message.textContent=this.modalEl.lang==="zh"?"保存失败，请重试":"Unable to save. Try again."
    this.busy=this.body.inert=this.cancelButton.disabled=false
    this.validate()
   }
@@ -1085,6 +1086,15 @@ module.exports=class Study extends Plugin{
  previewMatching(value){
   // Analyse a separate state: even duplicate cleanup and legacy upgrades stay private.
   const options={...this.s.options,matching:matchingRules(value)}
+  if(JSON.stringify(options.matching)===JSON.stringify(matchingRules(this.s.options))){
+   let total=0,conflicts=0
+   for(const c of this.idx.values())if(c.def)for(const q of c.qs){
+    if(this.skipped(q))continue
+    total++
+    if(q.conflict)conflicts++
+   }
+   return {total,conflicts,newConflicts:0}
+  }
   const draft={...this.s,options,unmatched:[]}
   for(const field of ["marks","skip","sections","legacySections"])draft[field]={...this.s[field]}
   const old=legacyByFile(draft)
