@@ -1,4 +1,4 @@
-const {Plugin,Menu,Modal,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
+const {Plugin,Menu,Modal,Notice,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
 const colors=["var(--xr-first)","var(--xr-second)","var(--xr-third)"]
 const defaults={autoGroup:1,omitSections:"",omitFiles:"",first:"主组",second:"第二组"}
 const splitList=s=>String(s||"").split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)
@@ -237,7 +237,7 @@ function analyse(file,list,s,old=legacyByFile(s)){
 function wrapPrompts(root,sources,prefixes,note){
  const promptLines=new Set(note.qs.filter(q=>!q.level).map(q=>q.line))
  for(const p of root.querySelectorAll(".markdown-preview-view p")){
-  if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li")||p.querySelector(".xr-qline")||!prefixes.some(token=>p.textContent.includes(token)))continue
+  if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li,.xr-demo-guide")||p.querySelector(".xr-qline")||!prefixes.some(token=>p.textContent.includes(token)))continue
   const source=sources.get(p)
   const rows=[[]]
   let afterBreak=false
@@ -506,11 +506,13 @@ class GroupDialog extends (Modal||class{}){
  }
 }
 
-// A guide is local to the device. It never saves cards, notes or group membership.
+// Keep command IDs stable so existing Obsidian hotkeys continue to work.
 const guideCommands=[
- {id:"quick-group",name:"当前章背诵分组",en:"Choose a group",keys:[{modifiers:["Alt"],key:"g"}]},
- {id:"new-group",name:"新建背诵组",en:"Create a group"},
- {id:"manage-groups",name:"管理背诵组",en:"Manage groups"}
+ {id:"quick-group",name:"当前章背诵分组",en:"Choose a group",keys:[{modifiers:["Alt"],key:"g"}],run:p=>p.quickGroup()},
+ {id:"new-group",name:"新建背诵组",en:"Create a group",run:p=>p.editGroup(null,p.activeItem())},
+ {id:"manage-groups",name:"管理背诵组",en:"Manage groups",run:p=>p.showGroup("pick",null,null)},
+ {id:"review-settings",name:"背诵设置",en:"Review settings",run:p=>p.openPreferences()},
+ {id:"quick-guide",name:"打开太空示例",en:"Open Space example",run:p=>p.showSpaceDemo()}
 ]
 const nextRound=(current,goal)=>current===goal?goal-1:goal
 const guideKey=(plugin,name)=>(plugin.manifest?.id||"xigai-mirror")+":guide:"+name
@@ -545,7 +547,6 @@ function setupGuide(plugin){
  const stored=getGuidePref(plugin,"language")
  plugin.guideMode=["zh","en"].includes(stored)?stored:"auto"
  plugin.guideLang=resolveGuideLanguage(plugin.guideMode)
- plugin.offerGuide=!getGuidePref(plugin,"offered")
  plugin.guideBlocks=new Set()
  plugin.registerMarkdownCodeBlockProcessor?.("question-review-guide",(source,host,ctx)=>{
   // Only an explicitly empty guide block opts in. Never hide code a user wrote.
@@ -577,11 +578,7 @@ function setGuideMode(plugin,mode,persist=true){
  for(const render of plugin.guideBlocks)render()
  plugin.paint()
  plugin.redraw?.()
- const guide=plugin.dialog?.guide||plugin.dialog
- if(guide instanceof StudyGuide&&!guide.closed){
-  guide.language=next
-  guide.render()
- }else plugin.dialog?.refreshLanguage?.()
+ plugin.dialog?.refreshLanguage?.()
 }
 // These are ordinary editable notes. Localize the example when it is opened,
 // never by translating a user's file or changing the question index.
@@ -596,9 +593,9 @@ function spaceExample(language){
   ["#### 太阳系中哪颗行星离太阳最远？","海王星。"]
  ]:[
   ["### Which planet is known as the Red Planet?","Mars."],
-  ["Q：What is Earth's only natural satellite?","The Moon."],
-  ["Ask: Which star is closest to Earth?","The Sun."],
-  ["Q: How long does sunlight take to reach Earth?","About 8 minutes and 20 seconds."],
+  ["Q: What is Earth's only natural satellite?","The Moon."],
+  ["Question: Which star is closest to Earth?","The Sun."],
+  ["Q: How long does it take for sunlight to reach Earth?","About 8 minutes and 20 seconds."],
   ["#### Which planet is farthest from the Sun?","Neptune."]
  ]
  const text=[zh?"## 太阳系":"## The Solar System",...rows.map(pair=>pair.join("\n")),
@@ -606,74 +603,130 @@ function spaceExample(language){
  return {name,text}
 }
 function renderDemoGuide(root,plugin,exampleLang){
- const t=(zh,en)=>plugin.guideLang==="zh"?zh:en
+ const t=localText(plugin)
  root.replaceChildren()
  root.lang=plugin.guideLang
- const title=t("试一试","Try it")
+ const title=t("试一试","Try it out")
  root.setAttribute("aria-label",title)
  const head=el(root,"xr-demo-head")
  el(head,"",title,"strong")
- keyboardButton(head,"xr-demo-open",t("操作速查","Quick guide"),()=>plugin.openGuide())
+ keyboardButton(head,"xr-demo-open",t("背诵设置","Review settings"),()=>plugin.openPreferences())
+
+ // Render authored text as DOM nodes. Snippets here are never Markdown questions.
+ const code=text=>({tag:"code",text}),bold=text=>({tag:"strong",text})
+ function line(parent,tag,...parts){
+  const node=el(parent,"",null,tag)
+  for(const part of parts){
+   if(typeof part==="string")node.append(part)
+   else el(node,"",part.text,part.tag)
+  }
+  return node
+ }
+ const paragraph=(parent,...parts)=>line(parent,"p",...parts)
+ const item=(parent,...parts)=>line(parent,"li",...parts)
+ if(exampleLang){
+  paragraph(root,t(
+   "我们在设计这个插件时，希望你能在保留原有笔记习惯的同时，轻松记录自己的复习进度。",
+   "We designed this plugin so you could keep track of your reviews without changing the way you take notes."))
+  paragraph(root,t(
+   "上面五道题用了几种不同的写法。按默认设置，有些题目后面有方格，有些却没有。我们先试着给第一道题打个勾，稍后再看看另外两道题为什么没有方格。",
+   "We’ve written the five questions above in a few different ways. With the default settings, you’ll see checkboxes beside some questions but not others. Let’s try the first question, then we’ll come back to the two without boxes."))
+ }
  const list=el(root,"xr-demo-list",null,"dl")
- function tip(label){
-  el(list,"",label,"dt")
+ function topic(zh,en){
+  el(list,"",t(zh,en),"dt")
   return el(list,"",null,"dd")
  }
- function paragraph(parent,...parts){
-  const line=el(parent,"",null,"p")
-  for(const [i,part] of parts.entries()){
-   if(i%2)el(line,"",part,"code")
-   else line.append(part)
-  }
-  return line
- }
- const check=tip(t("如何打卡和撤销？","How do I mark a question as done or undo a review?"))
- paragraph(check,t(
-  "每道题末尾有三个方格，分别记录第一遍、第二遍和第三遍复习。点击第一个方格，即可将该题计入已背进度。再次点击最后一个已勾选的方格，可以撤销一次打卡。",
-  "The three boxes after each question track your first, second and third reviews. Click the first box to count the question as done. To undo one review, click the last checked box again."))
- const match=tip(t("如何让插件识别更多题目？","How can I include more questions?"))
- paragraph(match,t("默认情况下，插件只识别三级标题（H3）和以 ","By default, the plugin recognizes only level 3 headings (H3) and questions that start with "),
-  "Q:",t(" 或 "," or "),"Q：",t(" 开头的题目。","."))
- if(exampleLang){
-  const step=paragraph(match,t(
-   "打开背诵设置，额外选中四级标题（H4），并添加行首前缀 ",
-   "Open Review settings, also select level 4 headings (H4), and add the line prefix "),
-   exampleLang==="zh"?"问：":"Ask:",t("。你会发现，这篇笔记中可识别的题目从 ",". The number of questions recognized in this note will go "))
-  el(step,"",t("3 道增加到了 5 道","from 3 to 5"),"strong")
-  step.append(t("。","."))
- }else{
+ // A block copied to another note must not make claims about that note's totals.
+ if(!exampleLang){
+  const check=topic("如何打卡和撤销？","How do I record or undo a review?")
+  paragraph(check,t(
+   "每道题末尾的三个方格分别记录第一遍、第二遍和第三遍复习。勾选第一格，这道题就会计入已背进度。再次点击最后一个已勾选的方格，可以撤销一次打卡。",
+   "The three boxes after each question track your first, second and third reviews. Check the first box to count the question as done. Click the last checked box again to undo one review."))
+  const match=topic("如何让插件识别更多题目？","How can I include more questions?")
+  paragraph(match,t("默认情况下，插件只识别三级标题（H3）和以 ","By default, the plugin recognizes level 3 headings (H3) and lines beginning with "),
+   code("Q:"),t(" 或 "," or "),code("Q："),t(" 开头的题目。","."))
   paragraph(match,t(
    "打开背诵设置，在「题目识别」中选中更多标题级别，或添加行首前缀。确认预览中的应背题数后，点击保存。",
    "Open Review settings. Under Question matching, select more heading levels or add line prefixes. Check the question count in the preview, then click Save."))
+  const escape=topic("如何避免普通文字被识别为题目？","How can I show a prefix as ordinary text?")
+  paragraph(escape,t("如果你希望在行首使用 ","To start a line with "),code("Q:"),
+   t("，但不希望它被识别为题目，可以在冒号前插入反斜杠，写成 "," without creating a question, insert a backslash before the colon and type "),
+   code("Q\\:"),t("。阅读时仍会正常显示为 ",". In reading view, it still appears as "),code("Q:"),t("。","."))
+  return
  }
- const escape=tip(t("如何避免普通文字被识别为题目？","How can I show a prefix as ordinary text?"))
- paragraph(escape,t("如果你希望在行首使用 ","To start a line with "),"Q:",
-  t("，但不希望它被识别为题目，可以在冒号前插入反斜杠，写成 "," without creating a question, insert a backslash before the colon and type "),
-  "Q\\:",t("。阅读时仍会正常显示为 ",". In reading view, it still appears as "),"Q:",t("。","."))
+
+ const review=topic("如何记录自己的复习进度？","How do I keep track of what I’ve reviewed?")
+ paragraph(review,t(
+  "先看第一道题。题目末尾有三个方格，分别用来记录第一遍、第二遍和第三遍复习。",
+  "Take a look at the three boxes at the end of the first question. Each box represents one round of review."))
+ paragraph(review,t(
+  "背完这道题，点击第一个方格。如果这是你第一次在这篇笔记里打卡，左侧栏里笔记名旁的进度就会从 ",
+  "Once you’ve reviewed the question, click the first box. If this is your first review in this note, you’ll see the count next to its name in the sidebar go from "),
+  code("0/3"),t(" 变成 "," to "),code("1/3"),t("。","."))
+ paragraph(review,t(
+  "下次复习这道题时，勾选第二格。第三遍复习时，再勾选第三格。你会发现，虽然多了两个勾，已背题数却没变。",
+  "When you come back to this question, check the second box. Check the third one the next time you review it. You’ll have three checkmarks, but the count in the sidebar will still show one question done."))
+ paragraph(review,bold(t("勾选第一格，这道题就算背完了。","Only the first checkmark counts toward your total.")),t(
+  "后面两格帮你记住这道题复习过几遍。点错了也没关系，再点一下最后一个勾就能撤销一次。想重新开始，就从右往左依次取消。",
+  " The other two help you remember how often you’ve revisited the question. Clicked a box by mistake? Click the last checked box again to undo one review. To start over, uncheck the boxes from right to left."))
+
+ const match=topic("为什么五道题里只有三道题可以打卡？","Why do only three of the five questions have checkboxes?")
+ paragraph(match,t(
+  "现在回到开头的疑问。插件怎么知道笔记里哪一行是题目呢？默认情况下，它会识别下面两种写法。",
+  "Let’s go back to the two questions we skipped. How does the plugin tell which lines in a note are questions? By default, it looks for two things."))
+ const formats=el(match,"",null,"ul")
+ item(formats,t("三级标题（H3）。在行首输入 ","A level 3 heading (H3). Type "),code("###"),t("，加一个空格，再写题目。"," followed by a space, then write your question."))
+ item(formats,t("以 ","A line that starts with "),code("Q:"),t(" 或 "," or "),code("Q："),t(" 开头的题目。","."))
+ // The UI language may change without translating the open note.
+ const prefix=exampleLang==="zh"?"问：":"Question:"
+ paragraph(match,t(
+  "再看第三道题，问的是哪颗恒星离地球最近。它的开头是 ",
+  "Look at the question about the nearest star. It starts with "),code(prefix),t(
+  "。最后一道关于海王星的题目则用了四级标题（H4）。这两种写法都很常见，我们还需要告诉插件怎样识别它们。",
+  ". The last question, about Neptune, is a level 4 heading (H4). Both are perfectly reasonable ways to write a question. We just haven’t told the plugin to recognize them yet."))
+ const steps=el(match,"",null,"ol")
+ item(steps,t("点击左侧「背诵组」旁的设置按钮，打开","In the sidebar, click the settings icon next to Review groups to open "),bold(t("背诵设置","Review settings")),t("。","."))
+ item(steps,t("在「题目识别」中保留三级标题（H3），再选中四级标题（H4）。","Under Question matching, leave H3 selected and select H4 as well."))
+ item(steps,t("在「行首前缀」末尾加一个逗号，再输入 ","In Line prefixes, add a comma after the last entry, then type "),code(prefix),t("。","."))
+ item(steps,t("检查预览中的题数，点击","Check the preview, click "),bold(t("保存","Save")),t("，回到这篇笔记。",", and return to this note."))
+ paragraph(match,t("你会发现，这篇笔记中可识别的题目从 ","You should now see boxes beside all five questions. The number of questions recognized in this note has gone "),
+  bold(t("3 道增加到了 5 道","from 3 to 5")),t("。","."))
+ paragraph(match,t(
+  "如果你已经整理了不少学习资料，可以把平时写题目用的前缀加进来，省去逐题修改的麻烦。识别规则会应用到当前库里的其他笔记，保存前看到的预览题数也包括它们。",
+  "If you already have study notes, you can add the prefixes you use there and save yourself the trouble of rewriting every question. These settings apply to the whole vault, so the preview also counts questions in your other notes."))
+
+ const escape=topic("如果只是想在行首写下「Q:」，该怎么办？","What if I want to write “Q:” without creating a review question?")
+ paragraph(escape,t("假设你正在整理一篇宇航员的采访记录，里面有这样一段对话。","Imagine you’re taking notes on an interview with an astronaut. Part of your note might look like this."))
+ const quote=el(escape,"xr-demo-quote",null,"blockquote")
+ const question=t("从太空中看地球是什么样子的？","What did Earth look like from space?")
+ paragraph(quote,"Q: "+question)
+ paragraph(quote,t("A: 那是我见过的最美的景象。","A: It was the most beautiful thing I’d ever seen."))
+ paragraph(escape,t("如果直接把这段对话写进正文，第一行开头的 ","If you type this conversation as plain text, the "),code("Q:"),t(
+  " 会让插件把它当成一道题。你只想记下这段对话时，可以在编辑模式下给冒号前面加一个反斜杠，写成 ",
+  " at the start of the first line tells the plugin to count it as a question. To keep it as part of the interview, put a backslash before the colon when editing the note. Type "),code("Q\\:"),t("。","."))
+ line(escape,"pre",code("Q\\: "+question))
+ paragraph(escape,t("切换回阅读模式，反斜杠就会隐藏，行首仍然显示 ","In reading view, the backslash disappears. You’ll still see "),code("Q:"),t(
+  "。这行文字后面不会出现方格，也不会计入背诵进度。",
+  " at the start of the line, but there won’t be any checkboxes and the line won’t count toward your progress."))
+
+ const groups=topic("怎么安排自己的复习范围？","How do I choose what to review?")
+ paragraph(groups,t(
+  "如果想把几篇笔记放在一起复习，点击左侧的「＋ 新建组」，填好组名，勾选笔记后点击「创建」。要调整当前笔记的分组，点击右下角的分组按钮，再点组名。一篇笔记可以加入多个组，打卡记录共用。",
+  "To review several notes together, click + New group in the sidebar, give the group a name, select your notes, and click Create. To add or remove the current note, click the group picker at the bottom right and choose a group. If a note belongs to several groups, your progress follows it across all of them."))
+ paragraph(groups,t(
+  "有些题暂时不用背？右键点击题目，选择「免背此题」。要跳过整节，右键点击二级标题，选择「本节全部免背」。想恢复逐题选择时，在同一处选「按条目管理」。",
+  "If you don’t need to study a question, right-click it and choose Skip this question. To skip a whole section, right-click its level 2 heading and choose Skip this entire section. Choose Use question settings in the same menu to go back to deciding question by question."))
+ paragraph(groups,t(
+  "经常调整分组的话，可以在「背诵设置 → 自定义快捷键」里给「当前章背诵分组」设一个顺手的组合键。打开分组菜单后，按组名前的数字即可选组，按 ",
+  "If you move notes between groups often, open Review settings → Customize hotkeys and assign a shortcut to Choose a group. Once the picker opens, press the number beside a group to select it, or press "),code("C"),t(" 可以新建组。"," to create a group."))
 }
-function hideOffer(plugin){
- if(!plugin.offerGuide)return
- plugin.offerGuide=false
- setGuidePref(plugin,"offered",true)
- plugin.version++
- plugin.paint()
-}
-function guideEntry(plugin,head){
+function settingsEntry(plugin,head){
  const zh=plugin.guideLang==="zh"
  const gear=keyboardButton(head,"xr-settings-open","⚙",()=>plugin.openPreferences())
  gear.title=zh?"背诵设置":"Review settings"
  gear.setAttribute("aria-label",gear.title)
  if(setIcon){gear.textContent="";setIcon(gear,"settings-2");if(!gear.firstChild)gear.textContent="⚙"}
- if(plugin.offerGuide){
-  // Retire this invitation on the next launch even if the user ignores it.
-  if(!plugin.offerSeen){plugin.offerSeen=true;setGuidePref(plugin,"offered",true)}
-  const line=el(head.parentElement,"xr-guide-offer")
-  keyboardButton(line,"xr-guide-start",zh?"快速上手 →":"Quick start →",()=>plugin.openGuide())
-  keyboardButton(line,"xr-guide-skip",zh?"全部跳过":"Skip all",()=>{
-   hideOffer(plugin)
-   head.ownerDocument.querySelector(".xr-settings-open")?.focus({preventScroll:true})
-  })
- }
 }
 function asKeycap(combo,mac){
  if(!Array.isArray(combo?.modifiers)||!combo.key)return ""
@@ -719,195 +772,74 @@ async function openHotkeyPane(app,query){
   return true
  }catch{return false}
 }
-function guideRow(root,icon,title,body){
- const row=el(root,"xr-h-row")
- const glyph=el(row,"xr-h-icon",null,"span")
- glyph.setAttribute("aria-hidden","true")
- if(setIcon)setIcon(glyph,icon)
- else glyph.textContent=({"heading-3":"H₃","folder-plus":"＋","folders":"⇄","square-check":"✓","circle-minus":"−"})[icon]
- const main=el(row,"xr-h-main")
- const line=el(main,"xr-h-line")
- el(line,"xr-h-label",title,"strong")
- const desc=el(main,"xr-h-copy",body)
- return {main,line,desc}
-}
-function hintKeys(node,keys,suffix,zh,known){
- const span=el(node,"xr-h-keys",null,"span")
- if(!keys.length){
-  if(known)el(span,"xr-h-off",zh?"未绑定":"Unassigned","span")
-  return
- }
- if(!known)el(span,"xr-h-off",zh?"默认":"Default","span")
- el(span,"",keys[0],"kbd")
- if(suffix){
-  el(span,"","→","span")
-  el(span,"",suffix,"kbd")
+// Language is a device preference. Switching it must not commit vault edits.
+function languagePicker(parent,plugin,t){
+ const row=preferenceRow(parent,t("界面语言","Language"))
+ const group=el(row,"xr-h-langs",null,"span")
+ group.setAttribute("role","group")
+ group.setAttribute("aria-label",t("界面语言","Language"))
+ for(const [mode,label] of [["auto",t("自动","Auto")],["zh","中文"],["en","English"]]){
+  const button=keyboardButton(group,"xr-h-lang",label,()=>{
+   if(plugin.guideMode===mode)return
+   const modal=parent.closest(".xr-prefs-modal")
+   setGuideMode(plugin,mode)
+   // Switching between Auto and the current language may not rebuild the dialog.
+   for(const item of group.children)item.setAttribute("aria-pressed",String(item.dataset.mode===mode))
+   modal?.querySelector(".xr-h-lang[aria-pressed=true]")?.focus({preventScroll:true})
+  })
+  button.dataset.mode=mode
+  button.lang=mode==="auto"?plugin.guideLang:mode
+  button.setAttribute("aria-pressed",String(mode===plugin.guideMode))
+  if(mode==="auto")button.title=t("跟随 Obsidian 或系统语言","Follow Obsidian or system language")
  }
 }
-class StudyGuide extends (Modal||class{}){
- constructor(p){
-  super(p.app);this.p=p;this.round=0;this.action=0;this.expanded=false
+function hotkeySettings(parent,dialog,t){
+ const plugin=dialog.p,settings=plugin.app.setting
+ const section=el(parent,"xr-h-config",null,"details")
+ section.open=!!dialog.hotkeysExpanded
+ el(section,"",t("自定义快捷键","Customize hotkeys"),"summary")
+ const body=el(section,"xr-h-setup")
+ const row=el(body,"xr-h-action")
+ const command=el(row,"",null,"select")
+ command.setAttribute("aria-label",t("选择常用操作","Choose an action"))
+ for(const [index,cmd] of guideCommands.entries())el(command,"",t(cmd.name,cmd.en),"option").value=String(index)
+ command.selectedIndex=dialog.hotkeyIndex||0
+ const assigned=el(row,"xr-h-assigned")
+ assigned.setAttribute("aria-live","polite")
+ const copy=el(body,"xr-h-copy")
+ const selected=()=>guideCommands[command.selectedIndex]
+ const query=()=>t(selected().name,selected().en)
+ let bindings
+ const refresh=()=>{
+  assigned.replaceChildren()
+  const combos=bindings?.keys[selected().id]
+  if(bindings?.known&&combos.length)for(const combo of combos)el(assigned,"",combo,"kbd")
+  else assigned.textContent=bindings?.known?t("未绑定","Unassigned"):t("在设置中查看","Check in Settings")
+  copy.replaceChildren()
+  copy.append(t("在 Obsidian 的「设置 → 快捷键」中搜索 ","In Obsidian, open Settings → Hotkeys and search for "))
+  el(copy,"xr-h-query",query(),"strong")
+  copy.append(t("。点击命令旁的「＋」，按下想用的组合键。",". Click + next to the command and press the keys you’d like to use."))
  }
- onOpen(){
-  this.modalEl.classList.add("xr-modal","xr-help-modal")
-  this.contentEl.classList.add("xr-guide")
-  this.language=this.p.guideLang
-  this.bindings={keys:{"quick-group":[],"new-group":[],"manage-groups":[]},known:false}
-  this.render()
-  guideBindings(this.p).then(data=>{
-   if(this.closed)return
-   this.bindings=data
-   this.showBindings()
+ command.onchange=()=>{dialog.hotkeyIndex=command.selectedIndex;refresh()}
+ refresh()
+ guideBindings(plugin).then(data=>{
+  if(dialog.closed||!dialog.contentEl.contains(section))return
+  bindings=data
+  refresh()
+ })
+ if(typeof settings?.open==="function"&&typeof settings.openTabById==="function"){
+  const go=keyboardButton(body,"xr-h-settings",t("打开快捷键设置","Open hotkey settings"),async()=>{
+   go.disabled=true
+   const opened=await openHotkeyPane(plugin.app,query())
+   if(dialog.closed)return
+   if(opened)dialog.closeIfClean()
+   go.disabled=false
   })
  }
- onClose(){
-  this.closed=true
-  if(this.p.dialog===this)this.p.dialog=null
-  else if(this.p.dialog?.guide===this)this.p.dialog.refreshLanguage()
-  this.contentEl.replaceChildren()
- }
- render(){
-  const zh=this.language==="zh",root=this.contentEl
-  const t=(cn,en)=>zh?cn:en
-  root.replaceChildren()
-  this.setTitle(t("背诵速查","Review quick guide"))
-  this.modalEl.lang=this.language
-  const langs=el(this.titleEl,"xr-h-langs",null,"span")
-  langs.setAttribute("role","group")
-  langs.setAttribute("aria-label",t("教程语言","Guide language"))
-  for(const [code,name] of [["auto",t("自动","Auto")],["zh","中文"],["en","English"]]){
-   const b=keyboardButton(langs,"xr-h-lang",name,()=>{
-    if(this.p.guideMode===code)return
-    const before=this.language
-    setGuideMode(this.p,code)
-    if(before===this.p.guideLang)this.render()
-    this.titleEl.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true})
-   })
-   b.dataset.mode=code
-   b.lang=code==="auto"?this.language:code
-   b.setAttribute("aria-pressed",String(code===this.p.guideMode))
-   if(code==="auto")b.title=t("跟随 Obsidian 或系统语言","Follow Obsidian or system language")
-  }
-  const question=guideRow(root,"heading-3",t("写一道题","Write a question"),null)
-  const example=keyboardButton(question.line,"xr-space-open",t("打开太空示例","Open Space example"),async()=>{
-   if(example.disabled)return
-   example.disabled=true
-   try{
-    await this.p.openSpaceDemo()
-    if(this.closed)return
-    const parent=this.p.dialog
-    this.close()
-    if(parent?.guide===this&&!parent.parts.some(part=>part.changed()))parent.close()
-   }catch{
-    example.disabled=false
-    example.textContent=t("打开失败，重试","Could not open. Retry")
-   }
-  })
-  example.title=t("首次打开会在当前库创建示例笔记","Creates a sample note in this vault on first use")
-  const {levels,prefixes}=matchingRules(this.p.s.options)
-  if(levels.length){
-   question.desc.append(t("用标题写题目，行首输入 ","Start a heading with "))
-   levels.forEach((n,i)=>{
-    if(i)question.desc.append(t("、",", "))
-    el(question.desc,"","#".repeat(n),"code")
-   })
-   question.desc.append(t(" 后加空格。"," followed by a space."))
-  }
-  if(prefixes.length){
-   question.desc.append(levels.length?t("也可以另起一行，以 "," Or start a line with "):t("另起一行，以 ","Start a line with "))
-   prefixes.forEach((prefix,i)=>{
-    if(i)question.desc.append(t("、",", "))
-    el(question.desc,"",prefix,"code")
-   })
-   question.desc.append(t(" 开头。","."))
-  }
-  question.desc.append(t("答案写在下方。"," Write the answer below."))
-  if(prefixes.length){
-   question.desc.append(t("只想展示前缀时，用反引号包住它，例如 "," To show a prefix as text, use backticks, e.g. "))
-   el(question.desc,"","`"+prefixes[0]+"`","code")
-  }
-  this.create=guideRow(root,"folder-plus",t("新建背诵组","Create a group"),
-   t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, select New group, name the group, select notes and confirm."))
-  this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
-   t("点右下角的分组按钮，再点组名。一篇笔记可加入多个组，打卡记录共用。","Open the group picker at the bottom right and choose a group. Progress is shared across groups."))
-  const practice=guideRow(root,"square-check",t("打卡与撤销","Mark a review or undo it"),
-   t("点题末第一个标记就算完成。再点最右边的对勾，撤销一次。","Click the first mark beside a question to finish it. Click the last checkmark to undo one review."))
-  this.practice(practice.main,zh)
-  guideRow(root,"circle-minus",t("跳过一道题或一节","Skip a question or section"),
-   t("右键点题目或二级标题，选择免背。再次右键可重新纳入。","Right-click a question or level-2 heading to exclude it. Right-click again to include it."))
-  this.configure(root,zh)
-  this.showBindings()
- }
- practice(main,zh){
-  const sample=el(main,"xr-h-demo")
-  el(sample,"xr-h-example",zh?"试一试 · 不计入进度":"Try it · not saved","span")
-  const buttons=el(sample,"xr-ctrl",null,"span")
-  styleChecks(buttons,this.p.s.options.appearance)
-  const outcome=el(sample,"xr-h-out",null,"span")
-  outcome.setAttribute("aria-live","polite")
-  const redraw=()=>{
-   outcome.textContent=(zh?["未打卡","已完成 1 遍","已完成 2 遍","已完成 3 遍"]:["Not reviewed","1 review","2 reviews","3 reviews"])[this.round]
-   for(const [i,b] of [...buttons.children].entries()){
-    const goal=i+1
-    b.setAttribute("aria-pressed",String(goal<=this.round))
-    b.title=this.round===goal?(zh?"撤销一次":"Undo one review"):(zh?"记为 "+goal+" 遍":"Set review count to "+goal)
-    b.setAttribute("aria-label",b.title)
-   }
-  }
-  colors.forEach((color,i)=>{
-   const b=keyboardButton(buttons,"xr-btn","",()=>{this.round=nextRound(this.round,i+1);redraw()})
-   b.style.setProperty("--xr-color",color)
-  })
-  redraw()
- }
- showBindings(){
-  const {known,keys}=this.bindings
-  for(const r of [this.create,this.move])r.line.querySelector(".xr-h-keys")?.remove()
-  const direct=keys["new-group"]
-  hintKeys(this.create.line,direct.length?direct:keys["quick-group"],direct.length?null:"C",this.language==="zh",known)
-  hintKeys(this.move.line,keys["quick-group"],"1–9",this.language==="zh",known)
-  this.updateAction()
- }
- configure(root,zh){
-  const t=(cn,en)=>zh?cn:en
-  const section=el(root,"xr-h-config",null,"details")
-  section.open=this.expanded
-  el(section,"",t("自定义快捷键","Customize hotkeys"),"summary")
-  const body=el(section,"xr-h-setup")
-  section.ontoggle=()=>{
-   this.expanded=section.open
-   if(section.open)body.scrollIntoView?.({block:"nearest"})
-  }
-  const row=el(body,"xr-h-action")
-  const command=el(row,"",null,"select")
-  command.setAttribute("aria-label",t("选择常用操作","Choose an action"))
-  for(const [index,cmd] of guideCommands.entries())el(command,"",zh?cmd.name:cmd.en,"option").value=String(index)
-  command.value=String(this.action)
-  const assigned=el(row,"xr-h-assigned")
-  const copy=el(body,"xr-h-copy")
-  this.updateAction=()=>{
-   const cmd=guideCommands[this.action],{known,keys}=this.bindings
-   assigned.replaceChildren()
-   const combos=keys[cmd.id]
-   if(known&&combos.length)for(const combo of combos)el(assigned,"",combo,"kbd")
-   else assigned.textContent=known?t("未绑定","Unassigned"):t("在设置中查看","Check in Settings")
-   copy.replaceChildren()
-   copy.append(t("在「设置 → 快捷键」搜索 ","In Settings → Hotkeys, search for "))
-   el(copy,"xr-h-query",cmd.name,"strong")
-   copy.append(t("。点命令旁的 ＋，按下顺手的组合键。若有冲突，换一组键再保存。",". Click + next to the command and press a comfortable key combination. Resolve any conflict before saving."))
-  }
-  command.onchange=()=>{this.action=Number(command.value);this.updateAction()}
-  el(body,"xr-h-advice",t("只记一组快捷键就够了。给「当前章背诵分组」设键，再按数字选组。","For a single shortcut, bind the group picker. Then choose a group by number."))
-  const settings=this.p.app.setting
-  if(typeof settings?.open==="function"&&typeof settings?.openTabById==="function"){
-   const go=keyboardButton(body,"xr-h-settings",t("打开快捷键设置","Open hotkey settings"),async()=>{
-    go.disabled=true
-    const opened=await openHotkeyPane(this.p.app,guideCommands[this.action].name)
-    if(this.closed)return
-    if(opened)this.close()
-    else go.remove()
-   })
-  }
+ section.ontoggle=()=>{
+  if(!dialog.contentEl.contains(section))return
+  dialog.hotkeysExpanded=section.open
+  if(section.open)body.scrollIntoView?.({block:"nearest"})
  }
 }
 
@@ -951,7 +883,7 @@ preferenceSections.push({
   prefixes.type="text"
   prefixes.spellcheck=false
   prefixes.setAttribute("aria-label",line)
-  prefixes.placeholder=t("例  Q：, Q:, 问：","e.g. Q：, Q:, Ask:")
+  prefixes.placeholder=t("例  Q：, Q:, 问：","e.g. Q:, Q：, Question:")
   const note=el(root,"xr-match-note")
   const hint=t("用逗号分隔，留空关闭前缀匹配","Comma-separated. Leave blank to disable.")
   el(note,"xr-match-hint",hint,"span")
@@ -1030,14 +962,18 @@ class ReviewPreferences extends (Modal||class{}){
   this.modalEl.lang=language
   root.classList.add("xr-prefs")
   this.setTitle(t("背诵设置","Review settings"))
-  const help=keyboardButton(this.titleEl,"xr-guide-help",t("操作速查","Quick guide"),()=>{
-   this.guide=new StudyGuide(p)
-   this.guide.open()
+  const example=keyboardButton(this.titleEl,"xr-space-open",t("打开太空示例","Open Space example"),async()=>{
+   example.disabled=true
+   const file=await p.showSpaceDemo()
+   if(!this.closed&&file)this.closeIfClean()
+   example.disabled=false
   })
-  const icon=el(help,"xr-guide-icon","?","span")
-  icon.setAttribute("aria-hidden","true")
-  help.prepend(icon)
+  example.title=t("首次打开会在当前库创建一篇示例笔记","Creates a sample note in this vault on first use")
+  this.exampleButton=example
   const body=this.body=el(root,"xr-pref-body")
+  const device=el(body,"xr-pref-section xr-device-prefs",null,"section")
+  languagePicker(device,p,t)
+  hotkeySettings(device,this,t)
   const footer=el(root,"xr-pref-foot")
   const message=el(footer,"xr-pref-error",null,"span")
   message.setAttribute("role","alert")
@@ -1054,12 +990,15 @@ class ReviewPreferences extends (Modal||class{}){
   }
   validate()
  }
+ closeIfClean(){
+  if(!this.busy&&!this.parts.some(part=>part.changed()))this.close()
+ }
  async submit(){
   if(this.busy||this.closed)return
   for(const part of this.parts)part.check?.()
   this.validate()
   if(this.saveButton.disabled)return
-  this.busy=this.body.inert=this.cancelButton.disabled=true
+  this.busy=this.body.inert=this.cancelButton.disabled=this.exampleButton.disabled=true
   this.validate()
   try{
    const changes=this.parts.filter(part=>part.changed())
@@ -1071,14 +1010,13 @@ class ReviewPreferences extends (Modal||class{}){
    if(!this.closed)this.close()
   }catch{
    this.message.textContent=this.modalEl.lang==="zh"?"保存失败，请重试":"Unable to save. Try again."
-   this.busy=this.body.inert=this.cancelButton.disabled=false
+   this.busy=this.body.inert=this.cancelButton.disabled=this.exampleButton.disabled=false
    this.validate()
   }
  }
  onClose(){
   this.closed=true
   for(const part of this.parts||[])part.dispose?.()
-  if(this.guide&&!this.guide.closed)this.guide.close()
   if(this.p.dialog===this)this.p.dialog=null
   this.contentEl.replaceChildren()
  }
@@ -1591,32 +1529,34 @@ module.exports=class Study extends Plugin{
    if(file.extension==="md"&&revision(await vault.cachedRead(file)).trimEnd()===text.trimEnd())break
   }
   const open=workspace.getLeavesOfType("markdown").find(leaf=>leaf.view.file===file)
-  if(open)await workspace.revealLeaf(open)
-  else await workspace.getLeaf("tab").openFile(file,{active:true,state:{mode:"preview"}})
+  if(open){
+   await workspace.revealLeaf(open)
+   // Revealing a tab alone can leave the previously active note as the command target.
+   workspace.setActiveLeaf?.(open,{focus:true})
+  }else await workspace.getLeaf("tab").openFile(file,{active:true,state:{mode:"preview"}})
   return file
  }
  openPreferences(){
   if(this.dialog)return
-  hideOffer(this)
   this.dialog=new ReviewPreferences(this)
   this.dialog.open()
  }
- openGuide(){
-  if(this.dialog)return
-  hideOffer(this)
-  this.dialog=new StudyGuide(this)
-  this.dialog.open()
+ async showSpaceDemo(){
+  if(this.openingDemo)return
+  this.openingDemo=true
+  try{
+   return await this.openSpaceDemo()
+  }catch{
+   if(Notice)new Notice(localText(this)("无法打开太空示例，请检查当前库是否可写。","Couldn’t open the Space example. Check that you can create notes in this vault."))
+  }finally{this.openingDemo=false}
  }
  registerGroups(){
   if(!this.addCommand)return
-  const callbacks=[()=>this.quickGroup(),()=>this.editGroup(null,this.activeItem()),()=>this.showGroup("pick",null,null)]
-  guideCommands.forEach(({id,name,en,keys},i)=>{
-   const command={id,name:name+" / "+en,callback:callbacks[i]}
+  for(const {id,name,en,keys,run} of guideCommands){
+   const command={id,name:name+" / "+en,callback:()=>run(this)}
    if(keys)command.hotkeys=keys.map(k=>({...k,modifiers:[...k.modifiers]}))
    this.addCommand(command)
-  })
-  this.addCommand({id:"review-settings",name:"背诵设置 / Review settings",callback:()=>this.openPreferences()})
-  this.addCommand({id:"quick-guide",name:"操作速查 / Quick guide",callback:()=>this.openGuide()})
+  }
   this.groupCommands=new Map()
   this.refreshCommands()
  }
@@ -1713,7 +1653,7 @@ module.exports=class Study extends Plugin{
   const head=el(p,"xr-group-head")
   const zh=this.guideLang==="zh"
   el(head,"",zh?"背诵组":"Review groups","span")
-  guideEntry(this,head)
+  settingsEntry(this,head)
   keyboardButton(head,"xr-new",zh?"＋ 新建组":"＋ New group",()=>this.editGroup())
   const list=el(p,"xr-decks")
   for(const deck of this.s.decks)this.panel(list,deck)

@@ -2,17 +2,19 @@
 
 在 Obsidian 笔记里折叠答案、逐题打卡，按小节、文档和背诵组查看复习进度。适合用长答案自测，复习顺序和次数由自己决定。
 
-## 3.3.0-preview.1
+## 开发分支
 
-本地 `develop` 已合入题目识别、打卡外观和中英文演示。稳定版 `main` 仍为 `3.2.0`。
+本分支基于 `3.3.0-preview.1`。启用插件后可以直接使用，想试一遍打卡和分组时再打开示例。
 
-## 演示区与语言
+## 试用太空示例
 
-「操作速查」右上角可选「自动」「中文」或「English」。自动模式先读取 Obsidian 界面语言，取不到时使用系统语言。中文环境显示简体中文，其他语言使用英文。选择保存在当前设备，切换语言不会改写笔记、组名或打卡记录。
+点击左侧「背诵组」旁的设置按钮，在「背诵设置」右上角选择「打开太空示例」。也可以在命令面板直接搜索「打开太空示例」。以前给「操作速查」设置的快捷键会直接打开示例。
 
-在「操作速查 → 写一道题」点击「打开太空示例」。首次使用会在当前库根目录创建一篇可编辑的示例笔记。中文显示《太空》，英文显示《Space》。两版各有五道题，默认识别三道。试着启用 H4，再加上中文的 `问：` 或英文的 `Ask:` 前缀，即可识别另外两题。
+第一次打开时，插件会在当前库的根目录创建一篇可编辑的笔记。五道题中，默认有三道可以打卡。笔记下方的教程会带你试一次打卡和撤销，再用 H4 和行首前缀识别另外两道。中文示例用 `问：`，英文示例用 `Question:`。示例中的打卡会计入进度，修改识别规则也会影响当前库的其他笔记。
 
-切换语言后，再次点击示例按钮即可打开另一种语言的版本。已有的笔记保持原文。如果同名文件已被编辑，插件会使用带编号的副本。
+「背诵设置 → 界面语言」提供「自动」「中文」和「English」。自动模式优先跟随 Obsidian，无法读取时跟随系统语言。语言选择在当前设备立即生效，切换时保留未保存的设置草稿。
+
+切换语言后再点示例按钮，可以分别打开《太空》和《Space》。已有笔记保持原文。遇到同名笔记、编辑过的示例或旧版英文示例时，插件会用带编号的新文件保留原文。
 
 在笔记中插入以下空代码块，阅读模式和实时预览会按当前语言显示操作提示。普通笔记无需添加。
 
@@ -21,13 +23,15 @@
 ```
 ````
 
-**Quick start**　Choose **Quick guide → Open Space example** for an editable sample in the selected language. The first click creates a note in the vault root. Existing edits are left intact. Paste the empty code block above into a note. In reading view, choose **Quick guide** to switch between **Auto**, **中文** and **English**. Auto follows Obsidian, then the system language if the app language is unavailable. The guide never changes your question text or progress.
+**Try the Space example**　Choose **Review settings → Open Space example**, or run **Open Space example** from the command palette. The first time you open it, the plugin creates an editable note in your vault. Try checking off a question, then follow the steps below the five questions to enable H4 and add `Question:` to your prefixes. Reviews in the example count toward your progress. Matching rules apply across the vault.
+
+**Language and hotkeys**　Open **Review settings** to switch languages or expand **Customize hotkeys**. Choose **Auto** to follow Obsidian’s language, with the system language as a fallback. Changing languages leaves your notes intact. If you had a hotkey for **Quick guide**, it now opens the example directly.
 
 ## 安装预览版
 
 1. 先在测试库试用。升级已有安装时，关闭插件并备份整个 `.obsidian/plugins/xigai-mirror/` 目录。
 2. 将压缩包里的 `xigai-mirror` 文件夹放进测试库的 `.obsidian/plugins/` 目录。已有安装只替换 `main.js`、`manifest.json` 和 `styles.css`，保留 `data.json`。
-3. 在 Obsidian 的「第三方插件」里启用「逐题背诵」。在背诵组旁打开设置，点击「操作速查 → 打开太空示例」。
+3. 在 Obsidian 的「第三方插件」里启用「逐题背诵」。需要练习时，可以在命令面板运行「打开太空示例」。
 
 预览版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请一并恢复升级前备份的程序文件和 `data.json`。
 
@@ -79,7 +83,7 @@ Q\: 这行展示写法，不计入进度。
 
 已有的自定义规则会保留。未配置规则但有打卡或单题免背记录的旧库会沿用 `###` 和 `Q：`。要启用新默认值，在「题目识别」点「恢复默认」，核对题数和重名提示后保存。也可直接在原前缀后补上 `, Q:`，保留自选的标题级别。
 
-点击左侧「背诵组」旁的设置按钮，或在命令面板中搜索「背诵设置」。窗口右上角的「？操作速查」提供中英文说明和当前快捷键。
+点击左侧「背诵组」旁的设置按钮，或在命令面板中搜索「背诵设置」。展开「自定义快捷键」并选择常用操作，即可查看当前绑定。点击「打开快捷键设置」后，在 Obsidian 中设置组合键。
 
 - **题目识别**　可同时选中 H1 至 H6 中的多个级别。行首前缀按原文匹配，区分大小写和全半角。可填 `Q：, Q:, 问：`，用中英文逗号分隔。留空关闭前缀匹配，取消所有标题级别则只按前缀识别。至少保留一种规则。
 - **识别预览**　同一题命中多条规则只统计一次，跨组计数也会去重。保存前可查看应背题数和重复题数。规则变更导致新增重名时，需确认后才能保存。

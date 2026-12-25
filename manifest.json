@@ -4,6 +4,6 @@
   "version": "3.3.0-preview.1",
   "minAppVersion": "1.7.2",
   "isDesktopOnly": true,
-  "description": "逐题打卡、分组复习，提供中英文操作速查和快捷键设置指引。",
+  "description": "在笔记中逐题打卡、分组复习，支持自定义识别规则、快捷键和中英文示例。",
   "author": "Ezra-Wan"
 }
