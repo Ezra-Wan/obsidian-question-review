@@ -1,4 +1,4 @@
-const {Plugin,Menu,Modal,Notice,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
+const {Plugin,Menu,Modal,Notice,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,editorInfoField,editorLivePreviewField}=require("obsidian")
 const colors=["var(--xr-first)","var(--xr-second)","var(--xr-third)"]
 const defaults={autoGroup:1,omitSections:"",omitFiles:"",first:"主组",second:"第二组"}
 const splitList=s=>String(s||"").split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)
@@ -512,7 +512,7 @@ const guideCommands=[
  {id:"new-group",name:"新建背诵组",en:"Create a group",run:p=>p.editGroup(null,p.activeItem())},
  {id:"manage-groups",name:"管理背诵组",en:"Manage groups",run:p=>p.showGroup("pick",null,null)},
  {id:"review-settings",name:"背诵设置",en:"Review settings",run:p=>p.openPreferences()},
- {id:"quick-guide",name:"打开太空示例",en:"Open Space example",run:p=>p.showSpaceDemo()}
+ {id:"quick-guide",name:"操作速查 · 打开太空示例",en:"Quick guide · Open Space example",run:p=>p.showSpaceDemo()}
 ]
 const nextRound=(current,goal)=>current===goal?goal-1:goal
 const guideKey=(plugin,name)=>(plugin.manifest?.id||"xigai-mirror")+":guide:"+name
@@ -578,7 +578,7 @@ function setGuideMode(plugin,mode,persist=true){
  for(const render of plugin.guideBlocks)render()
  plugin.paint()
  plugin.redraw?.()
- plugin.dialog?.refreshLanguage?.()
+ plugin.settingsTab?.refreshLanguage()
 }
 // These are ordinary editable notes. Localize the example when it is opened,
 // never by translating a user's file or changing the question index.
@@ -658,8 +658,8 @@ function renderDemoGuide(root,plugin,exampleLang){
 
  const review=topic("如何记录自己的复习进度？","How do I keep track of what I’ve reviewed?")
  paragraph(review,t(
-  "先看第一道题。题目末尾有三个方格，分别用来记录第一遍、第二遍和第三遍复习。",
-  "Take a look at the three boxes at the end of the first question. Each box represents one round of review."))
+  "先看第一道题。题目末尾有三个方格，分别用来记录第一遍、第二遍和第三遍复习。题目旁的打卡会计入进度，只想练习的话，可以试试本段下方的三个方格。",
+  "Take a look at the three boxes at the end of the first question. Each box represents one round of review. These marks count toward your progress. To practice without saving anything, try the boxes at the end of this section."))
  paragraph(review,t(
   "背完这道题，点击第一个方格。如果这是你第一次在这篇笔记里打卡，左侧栏里笔记名旁的进度就会从 ",
   "Once you’ve reviewed the question, click the first box. If this is your first review in this note, you’ll see the count next to its name in the sidebar go from "),
@@ -670,6 +670,25 @@ function renderDemoGuide(root,plugin,exampleLang){
  paragraph(review,bold(t("勾选第一格，这道题就算背完了。","Only the first checkmark counts toward your total.")),t(
   "后面两格帮你记住这道题复习过几遍。点错了也没关系，再点一下最后一个勾就能撤销一次。想重新开始，就从右往左依次取消。",
   " The other two help you remember how often you’ve revisited the question. Clicked a box by mistake? Click the last checked box again to undo one review. To start over, uncheck the boxes from right to left."))
+ const practice=el(review,"xr-demo-practice")
+ el(practice,"",t("试一试 · 不计入进度","Practice · not saved"),"span")
+ const sample=el(practice,"xr-ctrl",null,"span")
+ styleChecks(sample,plugin.s.options.appearance)
+ const outcome=el(practice,"",null,"output")
+ let round=0
+ const updatePractice=()=>{
+  outcome.textContent=t(["未打卡","已完成 1 遍","已完成 2 遍","已完成 3 遍"][round],["Not reviewed","1 review","2 reviews","3 reviews"][round])
+  for(const [i,tick] of ticks.entries()){
+   tick.setAttribute("aria-pressed",String(i<round))
+   tick.setAttribute("aria-label",round===i+1?t("撤销一次","Undo one review"):t("记为 "+(i+1)+" 遍","Set review count to "+(i+1)))
+  }
+ }
+ const ticks=colors.map((color,i)=>{
+  const tick=keyboardButton(sample,"xr-btn","✓",()=>{round=nextRound(round,i+1);updatePractice()})
+  tick.style.setProperty("--xr-color",color)
+  return tick
+ })
+ updatePractice()
 
  const match=topic("为什么五道题里只有三道题可以打卡？","Why do only three of the five questions have checkboxes?")
  paragraph(match,t(
@@ -693,8 +712,8 @@ function renderDemoGuide(root,plugin,exampleLang){
  paragraph(match,t("你会发现，这篇笔记中可识别的题目从 ","You should now see boxes beside all five questions. The number of questions recognized in this note has gone "),
   bold(t("3 道增加到了 5 道","from 3 to 5")),t("。","."))
  paragraph(match,t(
-  "如果你已经整理了不少学习资料，可以把平时写题目用的前缀加进来，省去逐题修改的麻烦。识别规则会应用到当前库里的其他笔记，保存前看到的预览题数也包括它们。",
-  "If you already have study notes, you can add the prefixes you use there and save yourself the trouble of rewriting every question. These settings apply to the whole vault, so the preview also counts questions in your other notes."))
+  "如果你已经整理了不少学习资料，可以把平时写题目用的前缀加进来，省去逐题修改的麻烦。答案写在题目下方即可。识别规则会应用到当前库里的其他笔记，保存前看到的预览题数也包括它们。",
+  "If you already have study notes, you can add the prefixes you use there and save yourself the trouble of rewriting every question. Write your answer below the question. These settings apply to the whole vault, so the preview also counts questions in your other notes."))
 
  const escape=topic("如果只是想在行首写下「Q:」，该怎么办？","What if I want to write “Q:” without creating a review question?")
  paragraph(escape,t("假设你正在整理一篇宇航员的采访记录，里面有这样一段对话。","Imagine you’re taking notes on an interview with an astronaut. Part of your note might look like this."))
@@ -720,6 +739,20 @@ function renderDemoGuide(root,plugin,exampleLang){
  paragraph(groups,t(
   "经常调整分组的话，可以在「背诵设置 → 自定义快捷键」里给「当前章背诵分组」设一个顺手的组合键。打开分组菜单后，按组名前的数字即可选组，按 ",
   "If you move notes between groups often, open Review settings → Customize hotkeys and assign a shortcut to Choose a group. Once the picker opens, press the number beside a group to select it, or press "),code("C"),t(" 可以新建组。"," to create a group."))
+ const keys=el(groups,"xr-demo-keys")
+ guideBindings(plugin).then(({keys:bindings,known})=>{
+  if(!known||!root.contains(keys))return
+  const pick=bindings["quick-group"][0],create=bindings["new-group"][0]
+  function hint(label,shortcut,then){
+   if(!shortcut)return
+   const row=el(keys,"xr-demo-key")
+   el(row,"",label,"span")
+   el(row,"",shortcut,"kbd")
+   if(then){row.append(" → ");el(row,"",then,"kbd")}
+  }
+  hint(t("新建背诵组","Create a group"),create||pick,create?null:"C")
+  hint(t("加入或移出当前笔记","Add or remove this note"),pick,"1–9")
+ })
 }
 function settingsEntry(plugin,head){
  const zh=plugin.guideLang==="zh"
@@ -758,7 +791,7 @@ async function openHotkeyPane(app,query){
  const setting=app.setting
  if(typeof setting?.open!=="function"||typeof setting.openTabById!=="function")return false
  try{
-  await setting.open()
+  if(!setting.activeTab)await setting.open()
   const tab=await setting.openTabById("hotkeys")
   const target=tab||setting.activeTab
   if(target?.id==="hotkeys"||target===tab){
@@ -781,11 +814,11 @@ function languagePicker(parent,plugin,t){
  for(const [mode,label] of [["auto",t("自动","Auto")],["zh","中文"],["en","English"]]){
   const button=keyboardButton(group,"xr-h-lang",label,()=>{
    if(plugin.guideMode===mode)return
-   const modal=parent.closest(".xr-prefs-modal")
+   const container=parent.closest(".xr-settings-page").parentElement
    setGuideMode(plugin,mode)
    // Switching between Auto and the current language may not rebuild the dialog.
    for(const item of group.children)item.setAttribute("aria-pressed",String(item.dataset.mode===mode))
-   modal?.querySelector(".xr-h-lang[aria-pressed=true]")?.focus({preventScroll:true})
+   container?.querySelector(".xr-h-lang[aria-pressed=true]")?.focus({preventScroll:true})
   })
   button.dataset.mode=mode
   button.lang=mode==="auto"?plugin.guideLang:mode
@@ -793,54 +826,56 @@ function languagePicker(parent,plugin,t){
   if(mode==="auto")button.title=t("跟随 Obsidian 或系统语言","Follow Obsidian or system language")
  }
 }
-function hotkeySettings(parent,dialog,t){
- const plugin=dialog.p,settings=plugin.app.setting
- const section=el(parent,"xr-h-config",null,"details")
- section.open=!!dialog.hotkeysExpanded
- el(section,"",t("自定义快捷键","Customize hotkeys"),"summary")
- const body=el(section,"xr-h-setup")
- const row=el(body,"xr-h-action")
- const command=el(row,"",null,"select")
- command.setAttribute("aria-label",t("选择常用操作","Choose an action"))
+function hotkeySettings(parent,tab,t){
+ const plugin=tab.p
+ const section=el(parent,"xr-h-config",null,"section")
+ const row=el(section,"xr-h-action")
+ const label=t("自定义快捷键","Customize hotkeys")
+ el(row,"xr-pref-label",label,"span")
+ const command=el(row,"dropdown",null,"select")
+ command.setAttribute("aria-label",label)
  for(const [index,cmd] of guideCommands.entries())el(command,"",t(cmd.name,cmd.en),"option").value=String(index)
- command.selectedIndex=dialog.hotkeyIndex||0
+ command.selectedIndex=tab.hotkeyIndex||0
  const assigned=el(row,"xr-h-assigned")
  assigned.setAttribute("aria-live","polite")
- const copy=el(body,"xr-h-copy")
  const selected=()=>guideCommands[command.selectedIndex]
  const query=()=>t(selected().name,selected().en)
+ const go=keyboardButton(row,"xr-h-settings",t("配置","Configure"),async()=>{
+  go.disabled=true
+  tab.keepDraft=true
+  const opened=await openHotkeyPane(plugin.app,query())
+  go.disabled=false
+  if(!opened&&row.isConnected){
+   tab.keepDraft=false
+   manual.hidden=false
+   refresh()
+  }
+ })
+ go.title=t("在 Obsidian 快捷键设置中修改","Configure in Obsidian’s hotkey settings")
+ go.setAttribute("aria-label",go.title)
+ const manual=el(section,"xr-h-copy")
+ manual.hidden=typeof plugin.app.setting?.openTabById==="function"
+ go.hidden=!manual.hidden
  let bindings
  const refresh=()=>{
   assigned.replaceChildren()
   const combos=bindings?.keys[selected().id]
   if(bindings?.known&&combos.length)for(const combo of combos)el(assigned,"",combo,"kbd")
   else assigned.textContent=bindings?.known?t("未绑定","Unassigned"):t("在设置中查看","Check in Settings")
-  copy.replaceChildren()
-  copy.append(t("在 Obsidian 的「设置 → 快捷键」中搜索 ","In Obsidian, open Settings → Hotkeys and search for "))
-  el(copy,"xr-h-query",query(),"strong")
-  copy.append(t("。点击命令旁的「＋」，按下想用的组合键。",". Click + next to the command and press the keys you’d like to use."))
+  if(!manual.hidden){
+   manual.replaceChildren()
+   manual.append(t("在 Obsidian 的「设置 → 快捷键」中搜索 ","In Obsidian, open Settings → Hotkeys and search for "))
+   el(manual,"xr-h-query",query(),"strong")
+   manual.append(t("。点击命令旁的「＋」，按下想用的组合键。",". Click + next to the command and press your shortcut."))
+  }
  }
- command.onchange=()=>{dialog.hotkeyIndex=command.selectedIndex;refresh()}
+ command.onchange=()=>{tab.hotkeyIndex=command.selectedIndex;refresh()}
  refresh()
  guideBindings(plugin).then(data=>{
-  if(dialog.closed||!dialog.contentEl.contains(section))return
+  if(!tab.containerEl.contains(section))return
   bindings=data
   refresh()
  })
- if(typeof settings?.open==="function"&&typeof settings.openTabById==="function"){
-  const go=keyboardButton(body,"xr-h-settings",t("打开快捷键设置","Open hotkey settings"),async()=>{
-   go.disabled=true
-   const opened=await openHotkeyPane(plugin.app,query())
-   if(dialog.closed)return
-   if(opened)dialog.closeIfClean()
-   go.disabled=false
-  })
- }
- section.ontoggle=()=>{
-  if(!dialog.contentEl.contains(section))return
-  dialog.hotkeysExpanded=section.open
-  if(section.open)body.scrollIntoView?.({block:"nearest"})
- }
 }
 
 // Each section owns a draft. Only a validated Save applies it to this vault.
@@ -858,7 +893,7 @@ function preferenceRow(root,title){
 }
 preferenceSections.push({
  order:10,css:"xr-match-prefs",
- build(root,p,t,validate,saved){
+ build(root,p,t,validate,saved,form){
   const initial=matchingRules(p.s.options)
   let draft=initial,timer,pending=false,approvalVersion
   const changed=()=>JSON.stringify(initial)!==JSON.stringify(draft)
@@ -904,9 +939,9 @@ preferenceSections.push({
    warning.hidden=true
    if(empty)count.textContent=t("请至少保留一种规则","Choose at least one rule")
    else{
-    const {total,conflicts,newConflicts}=p.previewMatching(draft)
+    const {total,conflicts,newConflicts}=p.previewMatching(draft,form.scope())
     count.textContent=t("应背 "+total+" 题",total+" to review")+(conflicts?t(" · 重复 "+conflicts," · "+conflicts+" duplicates"):"")
-    if(changed()&&newConflicts){
+    if(newConflicts){
      if(approvalVersion!==p.version)confirm.checked=false
      approvalVersion=p.version
      warning.hidden=false
@@ -932,6 +967,7 @@ preferenceSections.push({
    prefixes.value=rules.prefixes.join(", ")
    update()
   }
+  form.refreshScope=()=>update(true)
   prefixes.oninput=()=>update(true)
   if(saved){
    load(saved.rules)
@@ -939,89 +975,9 @@ preferenceSections.push({
    if(!warning.hidden&&saved.approved===p.version)confirm.checked=true
   }else load(initial)
   return {snapshot:()=>({rules:draft,text:prefixes.value,approved:confirm.checked?approvalVersion:null}),
-   valid,check:preview,changed,reindex:patch=>p.applyMatching(draft,patch),dispose:()=>clearTimeout(timer)}
+   valid,check:preview,changed,reindex:true,apply:patch=>{patch.matching=draft},dispose:()=>clearTimeout(timer)}
  }
 })
-class ReviewPreferences extends (Modal||class{}){
- constructor(p){super(p.app);this.p=p}
- onOpen(){this.render()}
- refreshLanguage(){
-  if(this.closed||this.busy||this.modalEl.lang===this.p.guideLang)return
-  const snapshot=this.parts.map(part=>part.snapshot())
-  const top=this.body.scrollTop
-  for(const part of this.parts)part.dispose?.()
-  this.contentEl.replaceChildren()
-  this.render(snapshot)
-  this.body.scrollTop=top
- }
- render(snapshot=[]){
-  const p=this.p,root=this.contentEl
-  const language=p.guideLang
-  const t=(zh,en)=>language==="zh"?zh:en
-  this.modalEl.classList.add("xr-modal","xr-prefs-modal")
-  this.modalEl.lang=language
-  root.classList.add("xr-prefs")
-  this.setTitle(t("背诵设置","Review settings"))
-  const example=keyboardButton(this.titleEl,"xr-space-open",t("打开太空示例","Open Space example"),async()=>{
-   example.disabled=true
-   const file=await p.showSpaceDemo()
-   if(!this.closed&&file)this.closeIfClean()
-   example.disabled=false
-  })
-  example.title=t("首次打开会在当前库创建一篇示例笔记","Creates a sample note in this vault on first use")
-  this.exampleButton=example
-  const body=this.body=el(root,"xr-pref-body")
-  const device=el(body,"xr-pref-section xr-device-prefs",null,"section")
-  languagePicker(device,p,t)
-  hotkeySettings(device,this,t)
-  const footer=el(root,"xr-pref-foot")
-  const message=el(footer,"xr-pref-error",null,"span")
-  message.setAttribute("role","alert")
-  this.cancelButton=keyboardButton(footer,"xr-prefs-cancel",t("取消","Cancel"),()=>this.close())
-  const save=keyboardButton(footer,"xr-prefs-save mod-cta",t("保存","Save"),()=>this.submit())
-  const parts=this.parts=[]
-  const validate=()=>{save.disabled=!!this.busy||parts.some(part=>!part.valid())}
-  this.saveButton=save
-  this.validate=validate
-  this.message=message
-  for(const section of [...preferenceSections].sort((a,b)=>a.order-b.order)){
-   const host=el(body,"xr-pref-section "+section.css,null,"section")
-   parts.push(section.build(host,p,t,validate,snapshot[parts.length]))
-  }
-  validate()
- }
- closeIfClean(){
-  if(!this.busy&&!this.parts.some(part=>part.changed()))this.close()
- }
- async submit(){
-  if(this.busy||this.closed)return
-  for(const part of this.parts)part.check?.()
-  this.validate()
-  if(this.saveButton.disabled)return
-  this.busy=this.body.inert=this.cancelButton.disabled=this.exampleButton.disabled=true
-  this.validate()
-  try{
-   const changes=this.parts.filter(part=>part.changed())
-   const patch={}
-   for(const part of changes)part.apply?.(patch)
-   const update=changes.find(part=>part.reindex)
-   if(update)await update.reindex(patch)
-   else if(changes.length||this.p.error)await this.p.savePreferences(patch)
-   if(!this.closed)this.close()
-  }catch{
-   this.message.textContent=this.modalEl.lang==="zh"?"保存失败，请重试":"Unable to save. Try again."
-   this.busy=this.body.inert=this.cancelButton.disabled=this.exampleButton.disabled=false
-   this.validate()
-  }
- }
- onClose(){
-  this.closed=true
-  for(const part of this.parts||[])part.dispose?.()
-  if(this.p.dialog===this)this.p.dialog=null
-  this.contentEl.replaceChildren()
- }
-}
-
 const lookDefaults={size:8.5,shape:"square",colors:[null,null,null]}
 function checkmarkLook(value){
  const size=Number(value?.size)
@@ -1126,18 +1082,139 @@ preferenceSections.push({
  }
 })
 
+preferenceSections.push({
+ order:5,css:"xr-scope-prefs",
+ build(root,p,t,validate,saved,form){
+  const initial=p.s.options
+  preferenceHeader(root,t("背诵范围","Review scope"),"xr-scope-reset",()=>{
+   load({...defaults,autoGroup:p.s.decks[0]?.id||0})
+   form.refreshScope()
+  },t)
+  const group=t("自动加入","Default review group")
+  const def=el(preferenceRow(root,group),"xr-default-group dropdown",null,"select")
+  def.setAttribute("aria-label",group)
+  el(def,"",t("手动加入","Add manually"),"option").value="0"
+  for(const g of p.s.decks)el(def,"",g.name,"option").value=String(g.id)
+  function text(title,cls,placeholder){
+   const input=getField(preferenceRow(root,title),title,placeholder)
+   input.classList.add(cls)
+   return input
+  }
+  const sections=text(t("跳过的小节","Skipped sections"),"xr-omit-sections",t("小节标题，用逗号分隔","Section headings, separated by commas"))
+  const files=text(t("忽略的文件名关键词","Ignore filenames containing"),"xr-omit-files",t("关键词，用逗号分隔","Keywords, separated by commas"))
+  const values=()=>({autoGroup:Number(def.value),omitSections:sections.value.trim(),omitFiles:files.value.trim()})
+  const changed=()=>Object.entries(values()).some(([key,value])=>initial[key]!==value)
+  form.scope=values
+  function load(options){
+   def.value=String(options.autoGroup)
+   if(def.selectedIndex<0)def.value=String(initial.autoGroup||0)
+   sections.value=options.omitSections
+   files.value=options.omitFiles
+  }
+  load(saved||initial)
+  def.onchange=sections.oninput=files.oninput=()=>form.refreshScope()
+  return {snapshot:()=>({...values(),omitSections:sections.value,omitFiles:files.value}),valid:()=>true,
+   changed,reindex:true,apply:patch=>Object.assign(patch,values())}
+ }
+})
+
+// The Obsidian settings tab is the only owner of editable preferences.
+// A temporary jump to Hotkeys or the example may hide the tab mid-edit.
 class Options extends (PluginSettingTab||class{}){
  constructor(app,plugin){super(app,plugin);this.p=plugin}
+ detach(){
+  for(const part of this.parts||[])part.dispose?.()
+  this.parts=null
+ }
+ snapshot(){
+  return this.parts?.map(part=>part.snapshot())
+ }
+ hide(){
+  if(!this.parts)return
+  this.pending=this.keepDraft&&this.parts.some(part=>part.changed())?this.snapshot():null
+  this.keepDraft=false
+  this.detach()
+ }
  display(){
-  const p=this.p,o=p.s.options,root=this.containerEl,t=localText(p)
-  root.empty()
-  new Setting(root).setName(t("背诵设置","Review settings")).addButton(b=>b.setButtonText(t("打开设置","Open settings")).onClick(()=>p.openPreferences()))
-  const update=(k,v)=>{o[k]=v;p.save(true)}
-  new Setting(root).setName(t("自动加入","Default review group")).addDropdown(d=>d.addOptions(Object.fromEntries([[0,t("手动加入","Add manually")],...p.s.decks.map(g=>[g.id,g.name])])).setValue(String(o.autoGroup)).onChange(v=>update("autoGroup",Number(v))))
-  for(const [k,title,hint] of [["omitSections",t("跳过的小节","Skipped sections"),t("标题及下属内容均不统计。多个标题用逗号隔开。","Exclude each heading and its contents. Separate headings with commas.")],["omitFiles",t("忽略的文件名关键词","Ignored filenames"),t("多个关键词用逗号隔开。","Separate keywords with commas.")]]){
-   new Setting(root).setName(title).setDesc(hint).addText(t=>{
-    t.setValue(o[k]);t.inputEl.onchange=()=>update(k,t.getValue().trim()||defaults[k])
-   })
+  const snapshot=this.snapshot()||this.pending
+  this.pending=null
+  this.keepDraft=false
+  this.render(snapshot)
+ }
+ refreshLanguage(){
+  if(!this.parts||this.busy||this.page.lang===this.p.guideLang)return
+  this.render(this.snapshot())
+ }
+ render(snapshot){
+  const p=this.p,root=this.containerEl,t=localText(p)
+  const top=root.scrollTop
+  this.detach()
+  root.replaceChildren()
+  const page=this.page=el(root,"xr-prefs xr-settings-page")
+  page.lang=p.guideLang
+  const head=el(page,"xr-settings-head")
+  el(head,"",t("背诵设置","Review settings"),"h2")
+  const example=keyboardButton(head,"xr-space-open",t("操作速查","Quick guide"),async()=>{
+   example.disabled=true
+   this.keepDraft=true
+   const file=await p.showSpaceDemo()
+   const settings=p.app.setting
+   if(file&&this.page===page&&settings?.activeTab===this)settings.close?.()
+   else this.keepDraft=false
+   example.disabled=false
+  })
+  example.title=t("打开太空示例。首次打开会在当前库创建示例笔记。","Open the Space example. The first visit creates a note in this vault.")
+  const body=el(page,"xr-pref-body")
+  const device=el(body,"xr-pref-section xr-device-prefs",null,"section")
+  languagePicker(device,p,t)
+  hotkeySettings(device,this,t)
+  const footer=el(page,"xr-pref-foot")
+  const message=el(footer,"xr-pref-message",null,"span")
+  message.setAttribute("role","status")
+  keyboardButton(footer,"xr-prefs-cancel",t("取消","Cancel"),()=>this.render())
+  const save=keyboardButton(footer,"xr-prefs-save mod-cta",t("保存","Save"),()=>this.submit())
+  const parts=this.parts=[]
+  const validate=()=>{
+   const dirty=parts.some(part=>part.changed())
+   footer.hidden=!dirty&&!this.busy
+   save.disabled=!!this.busy||!dirty||parts.some(part=>!part.valid())
+   page.inert=!!this.busy
+   message.classList.remove("xr-pref-error")
+   message.textContent=this.busy?t("正在保存…","Saving…"):t("有未保存的修改","Unsaved changes")
+  }
+  this.validate=validate
+  this.saveButton=save
+  this.message=message
+  const form={}
+  for(const section of [...preferenceSections].sort((a,b)=>a.order-b.order)){
+   const host=el(body,"xr-pref-section "+section.css,null,"section")
+   parts.push(section.build(host,p,t,validate,snapshot?.[parts.length],form))
+  }
+  validate()
+  root.scrollTop=top
+ }
+ async submit(){
+  if(this.busy||!this.parts)return
+  for(const part of this.parts)part.check?.()
+  this.validate()
+  if(this.saveButton.disabled)return
+  this.busy=true
+  this.validate()
+  try{
+   const changes=this.parts.filter(part=>part.changed())
+   const patch={}
+   for(const part of changes)part.apply?.(patch)
+   await this.p.savePreferences(patch,changes.some(part=>part.reindex))
+   this.busy=false
+   this.pending=null
+   if(this.parts)this.render()
+  }catch{
+   this.busy=false
+   const failure=localText(this.p)("保存失败，请重试","Couldn’t save. Try again.")
+   if(!this.parts){if(Notice)new Notice(failure);return}
+   this.validate()
+   this.message.textContent=failure
+   this.message.classList.add("xr-pref-error")
   }
  }
 }
@@ -1181,8 +1258,9 @@ module.exports=class Study extends Plugin{
     this.invalidate()
    }))
   }
-  if(PluginSettingTab&&Setting){
-   this.addSettingTab(new Options(this.app,this))
+  if(PluginSettingTab){
+   this.settingsTab=new Options(this.app,this)
+   this.addSettingTab(this.settingsTab)
    this.registerEvent(w.on("file-menu",(menu,file)=>{
     if(file.extension&&file.extension!=="md")return
     if(file.extension==="md"){
@@ -1195,10 +1273,10 @@ module.exports=class Study extends Plugin{
   addEditor(this)
   w.onLayoutReady(()=>{if(!this.dead){this.ready=true;this.loadNotes()}})
  }
- previewMatching(value){
+ previewMatching(value,scope={}){
   // Analyse a separate state: even duplicate cleanup and legacy upgrades stay private.
-  const options={...this.s.options,matching:matchingRules(value)}
-  if(JSON.stringify(options.matching)===JSON.stringify(matchingRules(this.s.options))){
+  const options={...this.s.options,...scope,matching:matchingRules(value)}
+  if(Object.keys(scope).every(k=>scope[k]===this.s.options[k])&&JSON.stringify(options.matching)===JSON.stringify(matchingRules(this.s.options))){
    let total=0,conflicts=0
    for(const c of this.idx.values())if(c.def)for(const q of c.qs){
     if(this.skipped(q))continue
@@ -1536,10 +1614,16 @@ module.exports=class Study extends Plugin{
   }else await workspace.getLeaf("tab").openFile(file,{active:true,state:{mode:"preview"}})
   return file
  }
- openPreferences(){
-  if(this.dialog)return
-  this.dialog=new ReviewPreferences(this)
-  this.dialog.open()
+ async openPreferences(){
+  const setting=this.app.setting
+  try{
+   if(this.settingsTab&&typeof setting?.open==="function"&&typeof setting.openTabById==="function"){
+    await setting.open()
+    await setting.openTabById(this.manifest.id)
+    return
+   }
+  }catch{/* The plugin tab remains accessible from Obsidian settings. */}
+  if(Notice)new Notice(localText(this)("请在 Obsidian 设置中选择「逐题背诵」。","Open Obsidian Settings and select 逐题背诵 under Community plugins."))
  }
  async showSpaceDemo(){
   if(this.openingDemo)return
@@ -1840,6 +1924,7 @@ module.exports=class Study extends Plugin{
  }
  onunload(){
   this.dialog?.close()
+  this.settingsTab?.hide()
   this.guideBlocks.clear()
   this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
   document.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
