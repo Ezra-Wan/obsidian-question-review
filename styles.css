@@ -145,6 +145,12 @@ body .xr-dialog button.xr-filter[aria-pressed=true]{color:var(--text-on-accent);
 .xr-empty{text-align:center;padding:20px}
 .xr-actions{margin-top:16px;justify-content:space-between;flex-wrap:wrap}
 .xr-action-buttons{margin-left:auto;flex-wrap:wrap}
+.xr-dialog .xr-confirm[hidden],.xr-dialog.xr-deleting>:not(.xr-confirm){display:none!important}
+.xr-dialog .xr-confirm{align-items:stretch;flex-direction:column;gap:12px;margin-top:0;line-height:1.5}
+.xr-dialog .xr-confirm-name{font-weight:600;overflow-wrap:anywhere}
+.xr-dialog .xr-delete-option{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.xr-dialog .xr-clear-progress{flex:none;margin:.22em 0 0}
+.xr-dialog .xr-delete-option:has(:disabled){cursor:default;color:var(--text-muted)}
 body .xr-dialog button.xr-remove{color:var(--text-muted)}
 body .xr-dialog button.xr-remove:hover{color:var(--text-error)}
 body :is(.xr-totals,.xr-foot,.xr-dialog) button:is(.xr-block,.xr-new,.xr-open,.xr-pick-row,.xr-link,.xr-filter[aria-pressed=false],.xr-remove):hover,

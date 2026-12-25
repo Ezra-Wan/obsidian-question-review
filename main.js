@@ -414,6 +414,61 @@ class GroupDialog extends (Modal||class{}){
   })
   rows[0]?.focus({preventScroll:true})
  }
+ addDeletion(deck,actions,footer){
+  const p=this.p,root=this.contentEl,t=localText(p)
+  const confirm=el(root,"xr-actions xr-confirm");confirm.hidden=true
+  el(confirm,"xr-confirm-name",t("删除背诵组「"+deck.name+"」？","Delete the group “"+deck.name+"”?"))
+  const option=el(confirm,"xr-delete-option",null,"label")
+  const clear=el(option,"xr-clear-progress",null,"input");clear.type="checkbox"
+  const label=el(option,"",null,"span")
+  el(confirm,"xr-tally",t("笔记原文和免背设置都会保留。若笔记还在其他组中，它的打卡记录也会保留。",
+   "Your notes and exclusions will be kept. Notes that also belong to another group will keep their review history."))
+  const error=el(confirm,"xr-validation");error.setAttribute("role","alert");error.hidden=true
+  const buttons=el(confirm,"xr-action-buttons")
+  let version
+  const update=()=>{
+   submit.textContent=clear.checked?t("删除组并清除记录","Delete group and progress"):t("仅删除组","Delete group only")
+  }
+  const reset=()=>{
+   version=p.version
+   const {keys,unmatched}=p.groupProgress(deck.id)
+   const count=keys.length+unmatched.size
+   clear.disabled=!count
+   clear.checked=false
+   label.textContent=count?t("同时永久清除本组独有的 "+count+" 条打卡记录",
+    "Permanently delete "+count+(count===1?" review record":" review records")+" unique to this group"):
+    t("没有本组独有的打卡记录可清除。","This group has no progress records of its own.")
+   update()
+  }
+  const show=visible=>{
+   root.classList.toggle("xr-deleting",visible)
+   confirm.hidden=!visible
+   footer.hidden=visible
+   error.hidden=true
+  }
+  const remove=keyboardButton(actions,"xr-remove",t("删除组","Delete group"),()=>{
+   reset();show(true);back.focus()
+  })
+  const back=keyboardButton(buttons,"xr-cancel",t("取消","Cancel"),()=>{show(false);remove.focus()})
+  const submit=keyboardButton(buttons,"mod-warning","",async()=>{
+   if(submit.disabled||confirm.hidden)return
+   submit.disabled=back.disabled=clear.disabled=true
+   error.hidden=true
+   try{
+    await p.deleteGroup(deck.id,clear.checked,version)
+    if(p.dialog===this)this.close()
+   }catch{
+    if(p.dialog!==this)return
+    error.textContent=p.version===version?t("删除未保存，请重试。","Could not save the deletion. Please try again."):
+     t("分组或进度已变化，请重新确认。","The group or progress changed. Please review your choice again.")
+    error.hidden=false
+    reset()
+    submit.disabled=back.disabled=false
+    back.focus()
+   }
+  })
+  clear.onchange=update
+ }
  edit(){
   const p=this.p,root=this.contentEl,deck=this.group,t=localText(p)
   this.setTitle(deck?t("管理背诵组","Manage review group"):t("新建背诵组","New review group"))
@@ -439,7 +494,7 @@ class GroupDialog extends (Modal||class{}){
   const footer=el(root,"xr-actions")
   const tally=el(footer,"xr-tally");tally.setAttribute("aria-live","polite")
   const actions=el(footer,"xr-action-buttons")
-  if(deck)keyboardButton(actions,"xr-remove",t("删除组","Delete group"),()=>{confirm.hidden=false;footer.hidden=true;back.focus()})
+  if(deck)this.addDeletion(deck,actions,footer)
   keyboardButton(actions,"xr-cancel",t("取消","Cancel"),()=>this.close())
   const commit=()=>{
    const name=field.value.trim()
@@ -451,11 +506,6 @@ class GroupDialog extends (Modal||class{}){
    this.close()
   }
   const ok=keyboardButton(actions,"mod-cta xr-save",deck?t("保存","Save"):t("创建","Create"),commit)
-  const confirm=el(root,"xr-actions xr-confirm");confirm.hidden=true
-  el(confirm,"xr-tally",t("只删除分组，保留笔记和打卡记录。","Delete this group? Your notes and progress will be kept."))
-  const buttons=el(confirm,"xr-action-buttons")
-  const back=keyboardButton(buttons,"xr-cancel",t("取消","Cancel"),()=>{confirm.hidden=true;footer.hidden=false})
-  keyboardButton(buttons,"mod-warning",t("确认删除","Delete"),()=>{if(deck)p.deleteGroup(deck.id);this.close()})
   let visible=[],chosen=false
   const update=()=>{
    const n=[...selected].reduce((sum,path)=>sum+(stats.get(path)?.n||0),0)
@@ -1684,17 +1734,70 @@ module.exports=class Study extends Plugin{
   this.refreshCommands()
   this.save(true)
  }
- deleteGroup(id){
-  this.s.decks=this.s.decks.filter(g=>g.id!==id)
-  for(const map of [this.s.groups,this.s.folders]){
-   for(const [key,value] of Object.entries(map)){
-    const ids=groupIds(value)
-    if(ids.includes(id))map[key]=compact(ids.filter(g=>g!==id))
+ // Marks belong to a note, not a deck. Include inactive formats and old
+ // imports, but never infer ownership from a title or a path prefix.
+ groupProgress(id){
+  const paths=new Map(),ignored=splitList(this.s.options.omitFiles).map(s=>s.toLowerCase())
+  const belongs=key=>{
+   if(typeof key!=="string")return false
+   let tuple
+   try{
+    tuple=JSON.parse(key.replace(/^~/,""))
+    if(key.startsWith("~")&&tuple.length===2)tuple=JSON.parse(tuple[0])
+   }catch{return false}
+   if(!Array.isArray(tuple)||typeof tuple[0]!=="string")return false
+   const ordinal=tuple.length===3&&Number.isInteger(tuple[2])
+   if(!ordinal&&!(tuple[1]==="q"&&(tuple.length===4||tuple.length===5)))return false
+   const [path]=tuple
+   if(!paths.has(path)){
+    const note=this.idx.get(path)
+    // A disabled heading level can remove the note from the question index.
+    const parts=path.split("/"),name=parts.pop().toLowerCase()
+    const known=(this.raw.has(path)||this.s.groups[path]!=null)&&!ignored.some(x=>name.includes(x))
+    const ids=note?.members??(known?groupIds(this.s.groups[path]??this.folderGroups(parts.join("/"))):[])
+    paths.set(path,ids.length===1&&ids[0]===id)
    }
+   return paths.get(path)
   }
-  if(this.s.options.autoGroup===id)this.s.options.autoGroup=0
-  this.refreshCommands()
-  this.save(true)
+  const keys=Object.keys(this.s.marks).filter(belongs)
+  const unmatched=new Set()
+  if(Array.isArray(this.s.unmatched))this.s.unmatched.forEach((row,i)=>{
+   if(row?.[0]==="marks"&&belongs(row[1]))unmatched.add(i)
+  })
+  return {keys,unmatched}
+ }
+ deleteGroup(id,clear=false,version=this.version){
+  const write=this.queue.then(async()=>{
+   if(this.dead||this.version!==version||!this.s.decks.some(g=>g.id===id))throw Error("Review group changed")
+   const draft=JSON.parse(JSON.stringify(this.s))
+   if(clear){
+    const {keys,unmatched}=this.groupProgress(id)
+    for(const key of keys)delete draft.marks[key]
+    if(unmatched.size)draft.unmatched=draft.unmatched.filter((r,i)=>!unmatched.has(i))
+   }
+   draft.decks=draft.decks.filter(g=>g.id!==id)
+   for(const map of [draft.groups,draft.folders]){
+    for(const [key,value] of Object.entries(map)){
+     const ids=groupIds(value)
+     if(ids.includes(id))map[key]=compact(ids.filter(g=>g!==id))
+    }
+   }
+   if(draft.options.autoGroup===id)draft.options.autoGroup=0
+   // Publish only after the write succeeds. Don't overwrite an intervening edit.
+   await this.saveData(draft)
+   if(this.dead)return
+   if(this.version!==version){
+    this.persist()
+    throw Error("Review group changed")
+   }
+   this.error=false
+   for(const key of ["decks","groups","folders","marks","unmatched"])if(key in draft)this.s[key]=draft[key]
+   this.s.options.autoGroup=draft.options.autoGroup
+   this.refreshCommands()
+   this.reindex()
+  })
+  this.queue=write.catch(()=>{})
+  return write
  }
  folderGroups(path){
   const parts=path.split("/").filter(Boolean)
