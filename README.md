@@ -4,9 +4,13 @@
 
 ## 演示区与语言
 
-本分支 `feat/locale-aware-demo` 提供 `3.3.0-dev.3` 试用版。`develop` 和稳定版 `main` 保持原有版本。
+本分支 `feat/locale-aware-demo` 提供 `3.3.0-dev.4` 试用版。`develop` 和稳定版 `main` 保持原有版本。
 
 「操作速查」右上角可选「自动」「中文」或「English」。自动模式先读取 Obsidian 界面语言，取不到时使用系统语言。中文环境显示简体中文，其他语言使用英文。选择保存在当前设备，切换语言不会改写笔记、组名或打卡记录。
+
+在「操作速查 → 写一道题」点击「打开太空示例」。首次使用会在当前库根目录创建一篇可编辑的示例笔记。中文显示《太空》，英文显示《Space》。两版各有五道题，默认识别三道。试着启用 H4，再加上中文的 `问：` 或英文的 `Ask:` 前缀，即可识别另外两题。
+
+切换语言后，再次点击示例按钮即可打开另一种语言的版本。已有的笔记保持原文。如果同名文件已被编辑，插件会使用带编号的副本。
 
 在笔记中插入以下空代码块，阅读模式和实时预览会按当前语言显示操作提示。普通笔记无需添加。
 
@@ -15,7 +19,7 @@
 ```
 ````
 
-**Quick start**　Paste the empty code block above into a note. In reading view, choose **Quick guide** to switch between **Auto**, **中文** and **English**. Auto follows Obsidian, then the system language if the app language is unavailable. The guide never changes your question text or progress.
+**Quick start**　Choose **Quick guide → Open Space example** for an editable sample in the selected language. The first click creates a note in the vault root. Existing edits are left intact. Paste the empty code block above into a note. In reading view, choose **Quick guide** to switch between **Auto**, **中文** and **English**. Auto follows Obsidian, then the system language if the app language is unavailable. The guide never changes your question text or progress.
 
 ## 安装试用版
 

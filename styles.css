@@ -304,11 +304,11 @@ body .xr-prefs input.xr-color{cursor:pointer;width:24px;height:24px;background:t
 .xr-demo-guide{border-top:1px solid var(--background-modifier-border);padding:1em 0 .2em;line-height:1.55;color:var(--text-normal)}
 .xr-demo-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .xr-demo-head strong{font-size:1.1em;color:var(--text-normal)}
-body .xr-demo-head button.xr-demo-open{
+body .xr-h-line button.xr-space-open,body .xr-demo-head button.xr-demo-open{
  background:none;box-shadow:none;border:0;color:var(--text-accent);padding:3px 6px;cursor:pointer;
  font-size:var(--font-ui-small,14px);line-height:1.45;height:auto
 }
-body .xr-demo-head button.xr-demo-open:hover{color:var(--text-accent-hover);background:var(--background-modifier-hover)}
+body .xr-h-line button.xr-space-open:hover,body .xr-demo-head button.xr-demo-open:hover{color:var(--text-accent-hover);background:var(--background-modifier-hover)}
 .xr-demo-guide dl.xr-demo-list{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.65em 1.25em;font-size:.94em;margin:.9em 0 0}
 .xr-demo-guide .xr-demo-list :is(dt,dd){margin:0;padding:0}
 .xr-demo-guide .xr-demo-list dt{font-weight:600;color:var(--text-normal)}

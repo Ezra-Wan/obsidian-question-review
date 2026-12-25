@@ -579,6 +579,28 @@ function setGuideMode(plugin,mode,persist=true){
   guide.render()
  }else plugin.dialog?.refreshLanguage?.()
 }
+// These are ordinary editable notes. Localize the example when it is opened,
+// never by translating a user's file or changing the question index.
+function spaceExample(language){
+ const zh=language==="zh"
+ const name=zh?"太空":"Space"
+ const rows=zh?[
+  ["### 哪颗行星被称为“红色星球”？","火星。"],
+  ["Q：地球唯一的天然卫星是什么？","月球。"],
+  ["问：离地球最近的恒星是哪颗？","太阳。"],
+  ["Q: 阳光从太阳到达地球大约需要多久？","约 8 分 20 秒。"],
+  ["#### 太阳系中哪颗行星离太阳最远？","海王星。"]
+ ]:[
+  ["### Which planet is known as the Red Planet?","Mars."],
+  ["Q：What is Earth's only natural satellite?","The Moon."],
+  ["Ask: Which star is closest to Earth?","The Sun."],
+  ["Q: How long does sunlight take to reach Earth?","About 8 minutes and 20 seconds."],
+  ["#### Which planet is farthest from the Sun?","Neptune."]
+ ]
+ const text=[zh?"## 太阳系":"## The Solar System",...rows.map(pair=>pair.join("\n")),
+  "```question-review-guide\n```\n"].join("\n\n")
+ return {name,text}
+}
 function renderDemoGuide(root,plugin){
  const t=(zh,en)=>plugin.guideLang==="zh"?zh:en
  root.replaceChildren()
@@ -602,7 +624,7 @@ function renderDemoGuide(root,plugin){
        "Click the first mark after a question to count it as done. Click the last checkmark to undo."))
  tip(t("识别更多题","Find questions"),
      t("在背诵设置里选中 ","In review settings, select "),"H4",
-     t("，把 "," and add "),"问：",t(" 加到行首前缀。先看题数变化，再决定是否保存。",
+     t("，把 "," and add "),t("问：","Ask:"),t(" 加到行首前缀。先看题数变化，再决定是否保存。",
        " to the prefixes. Preview the count before saving."))
  tip(t("只展示文字","Show as text"),
      t("行首写 ","Start a line with "),"Q\\:",t("，阅读时会显示为 "," to display "),"Q:",
@@ -746,6 +768,21 @@ class StudyGuide extends (Modal||class{}){
    if(code==="auto")b.title=t("跟随 Obsidian 或系统语言","Follow Obsidian or system language")
   }
   const question=guideRow(root,"heading-3",t("写一道题","Write a question"),null)
+  const example=keyboardButton(question.line,"xr-space-open",t("打开太空示例","Open Space example"),async()=>{
+   if(example.disabled)return
+   example.disabled=true
+   try{
+    await this.p.openSpaceDemo()
+    if(this.closed)return
+    const parent=this.p.dialog
+    this.close()
+    if(parent?.guide===this&&!parent.parts.some(part=>part.changed()))parent.close()
+   }catch{
+    example.disabled=false
+    example.textContent=t("打开失败，重试","Could not open. Retry")
+   }
+  })
+  example.title=t("首次打开会在当前库创建示例笔记","Creates a sample note in this vault on first use")
   const {levels,prefixes}=matchingRules(this.p.s.options)
   if(levels.length){
    question.desc.append(t("用标题写题目，行首输入 ","Start a heading with "))
@@ -1521,6 +1558,22 @@ module.exports=class Study extends Plugin{
  }
  quickGroup(){this.showGroup("pick",null,this.activeItem())}
  editGroup(deck=null,seed=null){this.showGroup("edit",deck,seed)}
+ async openSpaceDemo(){
+  const {vault,workspace}=this.app
+  const {name,text}=spaceExample(this.guideLang)
+  // Reuse an untouched example. Leave namesakes and edited copies alone.
+  let file
+  for(let n=1;;n++){
+   const path=name+(n===1?"":" "+n)+".md"
+   file=vault.getAbstractFileByPath(path)
+   if(!file){file=await vault.create(path,text);break}
+   if(file.extension==="md"&&revision(await vault.cachedRead(file)).trimEnd()===text.trimEnd())break
+  }
+  const open=workspace.getLeavesOfType("markdown").find(leaf=>leaf.view.file===file)
+  if(open)await workspace.revealLeaf(open)
+  else await workspace.getLeaf("tab").openFile(file,{active:true,state:{mode:"preview"}})
+  return file
+ }
  openPreferences(){
   if(this.dialog)return
   hideOffer(this)
