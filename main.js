@@ -1,4 +1,4 @@
-const {Plugin,Menu,Modal,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
+const {Plugin,Menu,Modal,MarkdownRenderChild,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
 const colors=["var(--xr-first)","var(--xr-second)","var(--xr-third)"]
 const defaults={autoGroup:1,omitSections:"",omitFiles:"",first:"主组",second:"第二组"}
 const splitList=s=>String(s||"").split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)
@@ -526,11 +526,84 @@ function setGuidePref(plugin,name,value){
   else localStorage.setItem(plugin.app.vault.getName()+":"+key,JSON.stringify(value))
  }catch{/* In-memory preferences still work. */}
 }
+// Prefer the app's UI language. A locale is a better signal than a time zone.
+function resolveGuideLanguage(mode){
+ if(mode==="zh"||mode==="en")return mode
+ for(const read of [()=>getLanguage?.(),()=>globalThis.document?.documentElement?.lang,
+                     ()=>globalThis.navigator?.languages?.[0],()=>globalThis.navigator?.language]){
+  try{
+   const tag=read()?.trim().toLowerCase().replace(/_/g,"-")
+   if(!tag||tag==="und"||!/^[a-z]{2,3}(?:-[a-z0-9]{1,8})*$/.test(tag))continue
+   return tag.split("-")[0]==="zh"?"zh":"en"
+  }catch{/* A host with no language API can still supply the document locale. */}
+ }
+ return "en"
+}
 function setupGuide(plugin){
- const lang=getGuidePref(plugin,"language")
- const system=getLanguage?.()||document.documentElement.lang||globalThis.navigator?.language||"zh"
- plugin.guideLang=["en","zh"].includes(lang)?lang:(/^zh/i.test(system)?"zh":"en")
+ const stored=getGuidePref(plugin,"language")
+ plugin.guideMode=["zh","en"].includes(stored)?stored:"auto"
+ plugin.guideLang=resolveGuideLanguage(plugin.guideMode)
  plugin.offerGuide=!getGuidePref(plugin,"offered")
+ plugin.guideBlocks=new Set()
+ plugin.registerMarkdownCodeBlockProcessor?.("question-review-guide",(source,host,ctx)=>{
+  // Only an explicitly empty guide block opts in. Never hide code a user wrote.
+  if(source.trim()){el(host,"",source,"pre");return}
+  const root=el(host,"xr-demo-guide",null,"section")
+  const render=()=>renderDemoGuide(root,plugin)
+  plugin.guideBlocks.add(render)
+  if(MarkdownRenderChild&&ctx?.addChild){
+   const owner=new MarkdownRenderChild(host)
+   owner.register(()=>plugin.guideBlocks.delete(render))
+   ctx.addChild(owner)
+  }
+  render()
+ })
+ if(globalThis.window&&plugin.registerDomEvent)plugin.registerDomEvent(window,"languagechange",()=>{
+  if(plugin.guideMode==="auto")setGuideMode(plugin,"auto",false)
+ })
+}
+function setGuideMode(plugin,mode,persist=true){
+ plugin.guideMode=mode
+ if(persist)setGuidePref(plugin,"language",mode)
+ const next=resolveGuideLanguage(mode)
+ if(plugin.guideLang===next)return
+ plugin.guideLang=next
+ for(const render of plugin.guideBlocks)render()
+ plugin.paint()
+ const guide=plugin.dialog?.guide||plugin.dialog
+ if(guide instanceof StudyGuide&&!guide.closed){
+  guide.language=next
+  guide.render()
+ }else plugin.dialog?.refreshLanguage?.()
+}
+function renderDemoGuide(root,plugin){
+ const t=(zh,en)=>plugin.guideLang==="zh"?zh:en
+ root.replaceChildren()
+ root.lang=plugin.guideLang
+ const title=t("试一试","Try it")
+ root.setAttribute("aria-label",title)
+ const head=el(root,"xr-demo-head")
+ el(head,"",title,"strong")
+ keyboardButton(head,"xr-demo-open",t("操作速查","Quick guide"),()=>plugin.openGuide())
+ const list=el(root,"xr-demo-list",null,"dl")
+ function tip(label,...parts){
+  el(list,"",label,"dt")
+  const copy=el(list,"",null,"dd")
+  for(const [i,part] of parts.entries()){
+   if(i%2)el(copy,"",part,"code")
+   else copy.append(part)
+  }
+ }
+ tip(t("打卡与撤销","Check in"),
+     t("点题末第一格记为已背。再点最右边的对勾，撤销一次。",
+       "Click the first mark after a question to count it as done. Click the last checkmark to undo."))
+ tip(t("识别更多题","Find questions"),
+     t("在背诵设置里选中 ","In review settings, select "),"H4",
+     t("，把 "," and add "),"问：",t(" 加到行首前缀。先看题数变化，再决定是否保存。",
+       " to the prefixes. Preview the count before saving."))
+ tip(t("只展示文字","Show as text"),
+     t("行首写 ","Start a line with "),"Q\\:",t("，阅读时会显示为 "," to display "),"Q:",
+     t("，不会生成打卡项。"," without creating a question."))
 }
 function hideOffer(plugin){
  if(!plugin.offerGuide)return
@@ -644,6 +717,7 @@ class StudyGuide extends (Modal||class{}){
  onClose(){
   this.closed=true
   if(this.p.dialog===this)this.p.dialog=null
+  else if(this.p.dialog?.guide===this)this.p.dialog.refreshLanguage()
   this.contentEl.replaceChildren()
  }
  render(){
@@ -655,16 +729,18 @@ class StudyGuide extends (Modal||class{}){
   const langs=el(this.titleEl,"xr-h-langs",null,"span")
   langs.setAttribute("role","group")
   langs.setAttribute("aria-label",t("教程语言","Guide language"))
-  for(const [code,name] of [["zh","中文"],["en","English"]]){
+  for(const [code,name] of [["auto",t("自动","Auto")],["zh","中文"],["en","English"]]){
    const b=keyboardButton(langs,"xr-h-lang",name,()=>{
-    if(this.language===code)return
-    this.language=this.p.guideLang=code
-    setGuidePref(this.p,"language",code)
-    this.render()
+    if(this.p.guideMode===code)return
+    const before=this.language
+    setGuideMode(this.p,code)
+    if(before===this.p.guideLang)this.render()
     this.titleEl.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true})
    })
-   b.lang=code
-   b.setAttribute("aria-pressed",String(code===this.language))
+   b.dataset.mode=code
+   b.lang=code==="auto"?this.language:code
+   b.setAttribute("aria-pressed",String(code===this.p.guideMode))
+   if(code==="auto")b.title=t("跟随 Obsidian 或系统语言","Follow Obsidian or system language")
   }
   const question=guideRow(root,"heading-3",t("写一道题","Write a question"),null)
   const {levels,prefixes}=matchingRules(this.p.s.options)
@@ -690,7 +766,7 @@ class StudyGuide extends (Modal||class{}){
    el(question.desc,"","`"+prefixes[0]+"`","code")
   }
   this.create=guideRow(root,"folder-plus",t("新建背诵组","Create a group"),
-   t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, click +, name the group, select notes and click Create."))
+   t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, select New group, name the group, select notes and confirm."))
   this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
    t("点右下角的分组按钮，再点组名。一篇笔记可加入多个组，打卡记录共用。","Open the group picker at the bottom right and choose a group. Progress is shared across groups."))
   const practice=guideRow(root,"square-check",t("打卡与撤销","Mark a review or undo it"),
@@ -789,7 +865,7 @@ function preferenceRow(root,title){
 }
 preferenceSections.push({
  order:10,css:"xr-match-prefs",
- build(root,p,t,validate){
+ build(root,p,t,validate,saved){
   const initial=matchingRules(p.s.options)
   let draft=initial,timer,pending=false,approvalVersion
   const changed=()=>JSON.stringify(initial)!==JSON.stringify(draft)
@@ -864,13 +940,28 @@ preferenceSections.push({
    update()
   }
   prefixes.oninput=()=>update(true)
-  load(initial)
-  return {valid,check:preview,changed,reindex:patch=>p.applyMatching(draft,patch),dispose:()=>clearTimeout(timer)}
+  if(saved){
+   load(saved.rules)
+   prefixes.value=saved.text
+   if(!warning.hidden&&saved.approved===p.version)confirm.checked=true
+  }else load(initial)
+  return {snapshot:()=>({rules:draft,text:prefixes.value,approved:confirm.checked?approvalVersion:null}),
+   valid,check:preview,changed,reindex:patch=>p.applyMatching(draft,patch),dispose:()=>clearTimeout(timer)}
  }
 })
 class ReviewPreferences extends (Modal||class{}){
  constructor(p){super(p.app);this.p=p}
- onOpen(){
+ onOpen(){this.render()}
+ refreshLanguage(){
+  if(this.closed||this.busy||this.modalEl.lang===this.p.guideLang)return
+  const snapshot=this.parts.map(part=>part.snapshot())
+  const top=this.body.scrollTop
+  for(const part of this.parts)part.dispose?.()
+  this.contentEl.replaceChildren()
+  this.render(snapshot)
+  this.body.scrollTop=top
+ }
+ render(snapshot=[]){
   const p=this.p,root=this.contentEl
   const language=p.guideLang
   const t=(zh,en)=>language==="zh"?zh:en
@@ -898,7 +989,7 @@ class ReviewPreferences extends (Modal||class{}){
   this.message=message
   for(const section of [...preferenceSections].sort((a,b)=>a.order-b.order)){
    const host=el(body,"xr-pref-section "+section.css,null,"section")
-   parts.push(section.build(host,p,t,validate))
+   parts.push(section.build(host,p,t,validate,snapshot[parts.length]))
   }
   validate()
  }
@@ -969,9 +1060,9 @@ function styleChecks(node,value){
 }
 preferenceSections.push({
  order:20,css:"xr-look-prefs",
- build(root,p,t,validate){
+ build(root,p,t,validate,saved){
   const original=checkmarkLook(p.s.options.appearance)
-  let draft=checkmarkLook(original),round=3
+  let draft=checkmarkLook(saved?.draft||original),round=saved?.round??3
   preferenceHeader(root,t("打卡外观","Checkmarks"),"xr-look-reset",()=>{
    draft=checkmarkLook(lookDefaults)
    render()
@@ -1031,7 +1122,7 @@ preferenceSections.push({
    validate()
   }
   render()
-  return {valid:()=>true,changed:()=>JSON.stringify(original)!==JSON.stringify(draft),
+  return {snapshot:()=>({draft,round}),valid:()=>true,changed:()=>JSON.stringify(original)!==JSON.stringify(draft),
    apply:patch=>{patch.appearance=checkmarkLook(draft)}}
  }
 })
@@ -1539,9 +1630,10 @@ module.exports=class Study extends Plugin{
  }
  panels(p){
   const head=el(p,"xr-group-head")
-  el(head,"","背诵组","span")
+  const zh=this.guideLang==="zh"
+  el(head,"",zh?"背诵组":"Review groups","span")
   guideEntry(this,head)
-  keyboardButton(head,"xr-new","＋ 新建组",()=>this.editGroup())
+  keyboardButton(head,"xr-new",zh?"＋ 新建组":"＋ New group",()=>this.editGroup())
   const list=el(p,"xr-decks")
   for(const deck of this.s.decks)this.panel(list,deck)
  }
@@ -1549,12 +1641,14 @@ module.exports=class Study extends Plugin{
   const cs=this.items.filter(c=>c.members.includes(deck.id))
   const {n,d,rounds}=this.stats(cs)
   const box=keyboardButton(p,"xr-block","",()=>this.editGroup(deck))
-  box.title="管理「"+deck.name+"」 · "+cs.length+" 章 · 剩 "+(n-d)+" 题"
+  const zh=this.guideLang==="zh"
+  box.title=zh?"管理「"+deck.name+"」 · "+cs.length+" 章 · 剩 "+(n-d)+" 题":
+   "Manage "+deck.name+" · "+cs.length+" notes · "+(n-d)+" left"
   box.setAttribute("aria-label",box.title)
   const row=el(box,"xr-row",null,"span")
   el(row,"xr-title",deck.name,"span")
   el(row,"xr-count",d+" / "+n+"　"+(n?Math.round(d/n*100):0)+"%","span")
-  el(row,"xr-manage","管理","span")
+  el(row,"xr-manage",zh?"管理":"Manage","span")
   const track=el(box,"xr-track",null,"span")
   styleChecks(track,this.s.options.appearance)
   rounds.forEach((a,j)=>{
@@ -1616,7 +1710,7 @@ module.exports=class Study extends Plugin{
    if(key===null)return
    node=el(p,cls,null,cls==="xr-inline"||cls==="xr-section-count"?"span":"div");node.xrKey=key;if(before)p.insertBefore(node,before);fn(node)
   }
-  const signature=String(this.version)+"|"
+  const signature=this.version+"|"+this.guideLang+"|"
   for(const l of w.getLeavesOfType("file-explorer")){
    const root=l.view.containerEl;if(!root)continue
    const host=root.querySelector(".nav-files-container")?.parentElement||l.view.contentEl||root
@@ -1723,6 +1817,7 @@ module.exports=class Study extends Plugin{
  }
  onunload(){
   this.dialog?.close()
+  this.guideBlocks.clear()
   this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
   document.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
   document.querySelectorAll(".xr-qline").forEach(x=>x.replaceWith(...x.childNodes))
