@@ -233,14 +233,23 @@ function wrapPrompts(root,sources,prefixes){
  for(const p of root.querySelectorAll(".markdown-preview-view p")){
   if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li")||p.querySelector(".xr-qline")||!prefixes.some(token=>p.textContent.includes(token)))continue
   const rows=[[]]
+  let afterBreak=false
   for(const node of Array.from(p.childNodes)){
-   if(node.nodeName==="BR"){rows.push([]);continue}
-   if(node.nodeType!==3){rows.at(-1).push(node);continue}
-   let part=node,at
-   while((at=part.data.indexOf("\n"))>=0){
-    const br=part.splitText(at);rows.at(-1).push(part);part=br.splitText(1);rows.push([])
+   if(node.nodeName==="BR"){rows.push([]);afterBreak=true;continue}
+   if(node.nodeType!==3){afterBreak=false;rows.at(-1).push(node);continue}
+   if(!node.data)continue
+   // Obsidian renders a soft break as <br> followed by a literal newline.
+   // Count that pair once and leave both nodes in place across rule changes.
+   let part=node
+   while(part){
+    const at=part.data.indexOf("\n")
+    if(at<0){rows.at(-1).push(part);afterBreak=false;break}
+    const br=at?part.splitText(at):part
+    if(at)rows.at(-1).push(part)
+    if(at||!afterBreak)rows.push([])
+    afterBreak=false
+    part=br.data.length>1?br.splitText(1):null
    }
-   rows.at(-1).push(part)
   }
   for(const [offset,row] of rows.entries()){
    if(!row.length||!marker(row.map(node=>node.textContent).join("").trimStart(),prefixes))continue
