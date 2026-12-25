@@ -2,11 +2,24 @@
 
 在 Obsidian 笔记里折叠答案、逐题打卡，按小节、文档和背诵组查看复习进度。适合用长答案自测，复习顺序和次数由自己决定。
 
-## 开发版
+## 演示区与语言
 
-`develop` 当前版本为 `3.3.0-dev.2`。`main` 保留稳定版。
+本分支 `feat/locale-aware-demo` 提供 `3.3.0-dev.3` 试用版。`develop` 和稳定版 `main` 保持原有版本。
 
-试用开发版时，请在测试库里使用 `develop` 的三个插件文件。开发版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请同时恢复升级前备份的 `data.json`。
+「操作速查」右上角可选「自动」「中文」或「English」。自动模式先读取 Obsidian 界面语言，取不到时使用系统语言。中文环境显示简体中文，其他语言使用英文。选择保存在当前设备，切换语言不会改写笔记、组名或打卡记录。
+
+在笔记中插入以下空代码块，阅读模式和实时预览会按当前语言显示操作提示。普通笔记无需添加。
+
+````markdown
+```question-review-guide
+```
+````
+
+**Quick start**　Paste the empty code block above into a note. In reading view, choose **Quick guide** to switch between **Auto**, **中文** and **English**. Auto follows Obsidian, then the system language if the app language is unavailable. The guide never changes your question text or progress.
+
+## 安装试用版
+
+试用时请在测试库中使用本分支的 `main.js`、`manifest.json` 和 `styles.css`。开发版首次索引时会按题目格式迁移旧记录。需要回到稳定版时，请同时恢复升级前备份的 `data.json`。
 
 ## 安装稳定版
 
