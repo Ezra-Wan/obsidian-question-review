@@ -1,0 +1,10 @@
+# Only release files and project documentation belong in this repository.
+# Authorize each new tracked path here before adding it.
+*
+!/.gitignore
+!/README.md
+!/CHANGELOG.md
+!/main.js
+!/manifest.json
+!/styles.css
+!/versions.json

@@ -1,0 +1,1281 @@
+const {Plugin,Menu,Modal,getLanguage,Platform,setIcon,PluginSettingTab,Setting,editorInfoField,editorLivePreviewField}=require("obsidian")
+const colors=["var(--xr-first)","var(--xr-second)","var(--xr-third)"]
+const defaults={autoGroup:1,omitSections:"",omitFiles:"",first:"主组",second:"第二组"}
+const splitList=s=>String(s||"").split(/[,，\n]/).map(x=>x.trim()).filter(Boolean)
+const tidy=s=>String(s||"").replace(/<!--[\s\S]*?-->|<\/?[^>\n]+>/g,"")
+ .replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g,(_,a,b)=>b||a)
+ .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1").replace(/\*\*|__|==|~~|`/g,"")
+ .replace(/\s+/g," ").trim()
+const isQ=title=>/^Q：\s*\S/.test(title)
+const canon=s=>tidy(s).replace(/^Q：\s*/,"").replace(/^\d+、\s*/,"").replace(/\s*[（(]P\s*[\d\s、，,–—~.-]+[）)]\s*$/i,"").trim()||tidy(s)
+// One in-memory revision per document, exclusively to reject obsolete UI actions.
+// Identity and persistent data never depend on the answer or a line number.
+const revision=text=>text.includes("\r")?text.replace(/\r\n/g,"\n"):text
+function headers(text,cache){
+ const out=parseHeaders(text,cache)
+ out.rev=revision(text)
+ return out
+}
+function parseHeaders(text,cache){
+ // Obsidian supplies the heading tree and paragraph boundaries. The standalone preview uses the fallback.
+ if(cache?.sections){
+  const out=[...(cache.headings||[])]
+  if(text.includes("Q：")){
+   const lines=text.split(/\r?\n/)
+   for(const block of cache.sections){
+    if(block.type!=="paragraph")continue
+    for(let i=block.position.start.line;i<=block.position.end.line;i++){
+     const title=lines[i]?.trim()
+     if(isQ(title?.replace(/<\/?mark\b[^>]*>|==/gi,"")))out.push({heading:title,level:0,position:{start:{line:i}}})
+    }
+   }
+  }
+  return out.sort((a,b)=>a.position.start.line-b.position.start.line)
+ }
+ const result=[];let fence="",yaml=false
+ for(const [i,s] of text.split(/\r?\n/).entries()){
+  if(!i&&/^\uFEFF?---\s*$/.test(s)){yaml=true;continue}
+  if(yaml){if(/^(?:---|\.\.\.)\s*$/.test(s))yaml=false;continue}
+  if(fence){if(s.trim().startsWith(fence)&&new Set(s.trim()).size===1)fence="";continue}
+  const code=s.match(/^ {0,3}(`{3,}|~{3,})/)
+  if(code){fence=code[1];continue}
+  const m=s.match(/^ {0,3}(#{1,6})[ \t]+(.+?)\s*$/)
+  if(m)result.push({heading:m[2].replace(/\s+#+$/,""),level:m[1].length,position:{start:{line:i}}})
+  else if(!/^ {4}|^\t/.test(s)&&isQ(s.trim().replace(/<\/?mark\b[^>]*>|==/gi,"")))result.push({heading:s.trim(),level:0,position:{start:{line:i}}})
+ }
+ return result
+}
+// The previous version stored [file, title, ordinal]. An ordinal cannot disambiguate
+// namesakes. Only import unambiguous records after a complete scan of the document.
+function legacyByFile(s){
+ const lookup=new Map()
+ for(const field of ["marks","skip","sections"]){
+  for(const key of Object.keys(s[field]||{})){
+   if(!key.startsWith("[")||!/[0-9]\]$/.test(key))continue
+   let tuple
+   try{tuple=JSON.parse(key)}catch{continue}
+   if(!Array.isArray(tuple)||tuple.length!==3||typeof tuple[0]!=="string"||!Number.isInteger(tuple[2]))continue
+   const [path,id,n]=tuple,kind=field==="sections"?"s":"q"
+   if(!lookup.has(path))lookup.set(path,new Map())
+   const map=lookup.get(path),name=kind+":"+id
+   if(!map.has(name))map.set(name,[])
+   map.get(name).push({key,field,n})
+  }
+ }
+ return lookup
+}
+function analyse(file,list,s,old=legacyByFile(s)){
+ const {path}=file,options=s.options
+ const parts=path.split("/"),fileName=parts.pop()
+ let override=s.groups[path]
+ while(override==null){
+  const parent=parts.join("/")+"/"
+  override=s.folders[parent]
+  if(!parts.length)break
+  parts.pop()
+ }
+ const blocked=splitList(options.omitFiles).some(x=>fileName.toLowerCase().includes(x.toLowerCase()))
+ if(blocked)override=0
+ const members=groupIds(override??options.autoGroup)
+ const excluded=new Set(splitList(options.omitSections).map(tidy))
+ const entries=[],parents=[],qs=[],manual=groupIds(override).length>0
+ const byKey=new Map(),byName=new Map(),scopes=new Map()
+ const append=(map,key,row)=>{
+  if(!map.has(key))map.set(key,[])
+  map.get(key).push(row)
+ }
+ let section=null,dirty=false
+ for(const h of list){
+  const title=tidy(h.heading),level=h.level
+  if(!title)continue
+  if(level)while(parents.length&&parents.at(-1).level>=level)parents.pop()
+  const row={title,level,line:h.position.start.line,path,rev:list.rev}
+  const ancestry=parents.map(p=>[p.level,p.title])
+  if(level===1)section=null
+  if(level===2){
+   section=row
+   row.sectionKey=JSON.stringify([path,"s",ancestry,title])
+   append(scopes,row.sectionKey,row)
+   append(byName,"s:"+title,row)
+  }
+  row.sectionKey=section?.sectionKey??null
+  row.sectionLine=section?.line
+  if(level===3||isQ(title)){
+   // A plain Q line following an H3 is a new question at the same level.
+   const scope=!level&&parents.at(-1)?.level===3?ancestry.slice(0,-1):ancestry
+   const id=canon(title)
+   row.base=JSON.stringify([path,"q",scope,id])
+   append(byKey,row.base,row)
+   append(byName,"q:"+id,row)
+  }
+  if(level)parents.push({level,title:level===3?canon(title):title})
+  entries.push(row)
+ }
+ function clear(field,key){
+  if(!list.pending&&Object.hasOwn(s[field]||{},key)){delete s[field][key];dirty=true}
+ }
+ if(!list.pending)for(const [name,records] of old.get(path)||[]){
+  const candidates=byName.get(name)||[]
+  const safe=candidates.length===1&&records.every(r=>r.n===1)
+  for(const {key,field} of records){
+   const dst=field==="sections"?candidates[0]?.sectionKey:candidates[0]?.base
+   if(safe&&!Object.hasOwn(s[field],dst)){
+    s[field][dst]=s[field][key]
+    if(field==="sections")(s.legacySections??={})[dst]=true
+   }else if(!safe)(s.unmatched??=[]).push([field,key,s[field][key]])
+   clear(field,key)
+  }
+ }
+ // Validate before applying any visibility, mode, grouping or skip rules.
+ const conflicts=new Set()
+ for(const [key,twins] of byKey){
+  if(twins.length<2)continue
+  conflicts.add(JSON.stringify(JSON.parse(key)[2]))
+  clear("marks",key);clear("skip",key)
+  for(let i=0;i<twins.length;i++){
+   twins[i].conflict=true
+   twins[i].peer=twins[(i+1)%twins.length].line
+  }
+ }
+ // If B was renamed to A and then back to B, B's old binding must not revive.
+ // Only consider stale keys in an affected scope. Never touch a distinct live title.
+ if(!list.pending&&conflicts.size){
+  const prefix="["+JSON.stringify(path)+',"q",'
+  for(const field of ["marks","skip"])for(const key of Object.keys(s[field]||{})){
+   if(byKey.has(key)||!key.startsWith(prefix))continue
+   let scope
+   try{scope=JSON.stringify(JSON.parse(key)[2])}catch{continue}
+   if(conflicts.has(scope))clear(field,key)
+  }
+ }
+ for(const [key,repeated] of scopes)if(repeated.length>1){
+  // Two indistinguishable parent sections must never acquire each other's exemptions.
+  clear("sections",key);clear("legacySections",key)
+  for(const row of repeated)row.ambiguousSection=true
+ }
+ let omit=0
+ const documentMode=s.documents?.[path]
+ for(const row of entries){
+  const {level,title}=row
+  if(level){
+   if(omit&&level<=omit)omit=0
+   const include=documentMode===false||(level===2&&s.sections?.[row.sectionKey]===false)
+   if(!omit&&excluded.has(title)&&!include)omit=level
+  }
+  row.excluded=!!omit
+  if(!omit&&row.base){
+   row.key=row.conflict?"~"+JSON.stringify([row.base,row.line]):row.base
+   qs.push(row)
+  }
+ }
+ return {id:path,path,entries,qs,def:members[0]||0,manual,members,blocked,rev:list.rev,dirty}
+}
+// Isolate a Q line even when a soft line break shares its paragraph with the answer.
+function wrapPrompts(root,sources){
+ for(const p of root.querySelectorAll(".markdown-preview-view p")){
+  if(p.closest(".internal-embed,.markdown-embed,blockquote,.callout,li")||p.querySelector(".xr-qline")||!p.textContent.includes("Q："))continue
+  const rows=[[]]
+  for(const node of Array.from(p.childNodes)){
+   if(node.nodeName==="BR"){rows.push([]);continue}
+   if(node.nodeType!==3){rows.at(-1).push(node);continue}
+   let part=node,at
+   while((at=part.data.indexOf("\n"))>=0){
+    const br=part.splitText(at);rows.at(-1).push(part);part=br.splitText(1);rows.push([])
+   }
+   rows.at(-1).push(part)
+  }
+  for(const [offset,row] of rows.entries()){
+   if(!row.length||!isQ(row.map(node=>node.textContent).join("").trimStart()))continue
+   const span=p.ownerDocument.createElement("span")
+   span.className="xr-qline"
+   const source=sources.get(p)
+   if(source)sources.set(span,{...source,line:source.line+offset,offset})
+   p.insertBefore(span,row[0]);span.append(...row)
+  }
+ }
+}
+function addEditor(plugin){
+ if(!plugin.registerEditorExtension||!editorInfoField||!editorLivePreviewField)return
+ const {ViewPlugin,Decoration,WidgetType}=require("@codemirror/view")
+ const {StateEffect}=require("@codemirror/state")
+ const update=StateEffect.define()
+ class Boxes extends WidgetType{
+  constructor(q){super();this.q=q;this.k=plugin.mark(q);this.off=plugin.skipped(q);this.mode=plugin.overall(q)}
+  eq(b){return this.mode===b.mode&&this.q.rev===b.q.rev&&this.q.key===b.q.key&&this.k===b.k&&this.off===b.off}
+  toDOM(view){
+   const box=view.dom.ownerDocument.createElement("span");box.className="xr-inline"
+   plugin.controls(box,this.q,view);return box
+  }
+  ignoreEvent(){return true}
+ }
+ class Count extends WidgetType{
+  constructor(text){super();this.text=text}
+  eq(other){return this.text===other.text}
+  toDOM(view){
+   const span=view.dom.ownerDocument.createElement("span")
+   span.className="xr-section-count";span.textContent=this.text
+   return span
+  }
+  ignoreEvent(){return true}
+ }
+ const editors=new Set()
+ plugin.redraw=()=>{for(const view of editors)if(view.dom.isConnected)view.dispatch({effects:update.of(true)})}
+ function decorations(view){
+  const state=view.state,file=state.field(editorInfoField,false)?.file
+  if(!file||!state.field(editorLivePreviewField,false))return Decoration.none
+  const c=plugin.idx.get(file.path)
+  if(!c?.qs.length||revision(state.doc.toString())!==c.rev)return Decoration.none
+  const values=[]
+  for(const q of c.qs){
+   if(q.line>=state.doc.lines)continue
+   const line=state.doc.line(q.line+1)
+   if(tidy(line.text.replace(/^\s*#{1,6}\s+/,"").replace(/\s+#+$/,""))!==q.title)continue
+   const active=c.def>0,dim=active&&(plugin.mark(q)||plugin.skipped(q))
+   values.push(Decoration.line({class:"xr-question"+(q.level?"":" xr-plain")+(dim?" xr-dim":"")}).range(line.from))
+   if(active)values.push(Decoration.widget({widget:new Boxes(q),side:1}).range(line.to))
+  }
+  if(c.def&&view.dom.classList.contains("cm-editor")){
+   for(const h of c.entries)if(h.level===2&&h.line<state.doc.lines){
+    const text=plugin.countSection(c,h)
+    if(text)values.push(Decoration.widget({widget:new Count(text),side:1}).range(state.doc.line(h.line+1).to))
+   }
+  }
+  return Decoration.set(values,true)
+ }
+ plugin.registerEditorExtension(ViewPlugin.fromClass(class{
+  constructor(view){this.view=view;editors.add(view);this.d=decorations(view)}
+  update(v){
+   if(v.docChanged||v.viewportChanged||v.transactions.some(t=>t.effects.some(e=>e.is(update)))||
+     v.state.field(editorLivePreviewField,false)!==v.startState.field(editorLivePreviewField,false)||
+     v.state.field(editorInfoField,false)?.file!==v.startState.field(editorInfoField,false)?.file)this.d=decorations(v.view)
+  }
+  destroy(){editors.delete(this.view)}
+ },{decorations:v=>v.d}))
+}
+
+
+function el(parent,cls,text,tag="div"){
+ const e=parent.ownerDocument.createElement(tag);e.className=cls
+ if(text!=null)e.textContent=text
+ parent.appendChild(e);return e
+}
+function btn(p,t,title,fn){
+ const b=el(p,"xr-btn",t,"button");b.title=title;b.setAttribute("aria-label",title)
+ b.onmousedown=e=>{e.stopPropagation();e.preventDefault()}
+ b.onclick=e=>{e.stopPropagation();e.preventDefault();fn()};return b
+}
+// A note can be in more than one group. The previous single numeric assignment
+// still works. Membership does not affect the identity or progress of a card.
+const groupIds=v=>Array.isArray(v)?[...new Set(v.filter(id=>Number.isInteger(id)&&id>0))]:Number.isInteger(v)&&v>0?[v]:[]
+const compact=ids=>ids.length>1?ids:ids[0]||0
+function setupGroups(state){
+ if(!Array.isArray(state.decks)){
+  const assigned=new Set([state.options.autoGroup,...Object.values(state.groups),...Object.values(state.folders)].flatMap(groupIds))
+  state.decks=[{id:1,name:state.options.first||"主组"}]
+  if(assigned.has(2)||state.options.second!=="第二组")state.decks.push({id:2,name:state.options.second||"第二组"})
+ }
+ state.nextDeck=Math.max(state.nextDeck||1,1,...state.decks.map(d=>d.id+1))
+}
+function labelOf(path){return path.split("/").pop().replace(/\.md$/i,"")}
+function keyboardButton(p,css,title,click){
+ const b=el(p,css,title,"button");b.type="button"
+ b.onclick=e=>{e.preventDefault();e.stopPropagation();click(e)}
+ return b
+}
+function getField(p,title,placeholder){
+ const field=el(p,"xr-field",null,"input")
+ field.type="text";field.placeholder=placeholder;field.autocomplete="off";field.setAttribute("aria-label",title)
+ return field
+}
+class GroupDialog extends (Modal||class{}){
+ constructor(plugin,mode,group,seed){
+  super(plugin.app);this.p=plugin;this.mode=mode;this.group=group;this.seed=seed
+ }
+ onOpen(){
+  this.modalEl.classList.add("xr-modal")
+  this.contentEl.classList.add("xr-dialog")
+  if(this.mode==="pick")this.pick()
+  else this.edit()
+ }
+ onClose(){
+  if(this.p.dialog===this)this.p.dialog=null
+  this.contentEl.replaceChildren()
+ }
+ pick(){
+  const p=this.p,root=this.contentEl,c=this.seed
+  this.modalEl.classList.add("xr-quick")
+  this.setTitle(c?"当前章节的背诵组":"背诵组")
+  if(c)el(root,"xr-file-caption",labelOf(c.path))
+  const section=el(root,"xr-picker")
+  const bind=(key,fn)=>this.scope.register([],key,e=>{
+   if(!e.repeat&&!e.isComposing)fn()
+   return false
+  })
+  const jump=()=>{this.close();p.editGroup(null,c)}
+  p.s.decks.forEach((deck,i)=>{
+   const pick=()=>{this.close();if(c)p.toggleFile(c.path,deck.id);else p.editGroup(deck)}
+   const row=keyboardButton(section,"xr-pick-row","",pick)
+   const has=c?.members.includes(deck.id)
+   el(row,"xr-key",i<9?String(i+1):"","kbd")
+   el(row,"xr-name",deck.name,"span")
+   el(row,"xr-pick-action",c?(has?"✓ 已加入":"＋ 加入"):"管理","span")
+   row.classList.toggle("is-member",!!has)
+   row.title=c?(has?"从此组移出当前章":"将当前章加入此组"):"管理此组"
+   row.setAttribute("aria-label",deck.name+" "+row.title)
+   if(i<9)bind(String(i+1),pick)
+  })
+  const create=keyboardButton(root,"xr-pick-row xr-new-row","",jump)
+  el(create,"xr-key","C","kbd");el(create,"xr-name","新建背诵组","span")
+  bind("c",jump)
+  const rows=[...root.querySelectorAll("button.xr-pick-row")]
+  for(const [key,d] of [["ArrowDown",1],["ArrowUp",-1]])bind(key,()=>{
+   const i=rows.indexOf(root.ownerDocument.activeElement)
+   rows[(i+d+rows.length)%rows.length].focus()
+  })
+  rows[0]?.focus({preventScroll:true})
+ }
+ edit(){
+  const p=this.p,root=this.contentEl,deck=this.group
+  this.setTitle(deck?"管理背诵组":"新建背诵组")
+  const notes=p.items.filter(c=>!c.blocked).sort((a,b)=>a.path.localeCompare(b.path,"zh-CN",{numeric:true}))
+  const field=getField(root,"背诵组名称","组名，例如 自然科学")
+  field.classList.add("xr-group-name");field.value=deck?.name||""
+  const error=el(root,"xr-validation");error.setAttribute("role","alert");error.hidden=true
+  const countNames=new Map()
+  for(const c of notes)countNames.set(labelOf(c.path),(countNames.get(labelOf(c.path))||0)+1)
+  const selected=new Set(deck?notes.filter(c=>c.members.includes(deck.id)).map(c=>c.path):this.seed?[this.seed.path]:[])
+  const stats=new Map(notes.map(c=>[c.path,p.stats([c])]))
+  const head=el(root,"xr-tools")
+  const filter=getField(head,"搜索章节","搜索章节或文件夹");filter.type="search"
+  const only=keyboardButton(head,"xr-filter","已选",()=>{chosen=!chosen;draw()})
+  only.setAttribute("aria-pressed","false")
+  const bulk=keyboardButton(head,"xr-link","全选",()=>{
+   const clear=visible.every(c=>selected.has(c.path))
+   for(const c of visible)if(clear)selected.delete(c.path);else selected.add(c.path)
+   draw()
+  })
+  const list=el(root,"xr-note-list")
+  list.setAttribute("role","group");list.setAttribute("aria-label","选择章节")
+  const footer=el(root,"xr-actions")
+  const tally=el(footer,"xr-tally");tally.setAttribute("aria-live","polite")
+  const actions=el(footer,"xr-action-buttons")
+  if(deck)keyboardButton(actions,"xr-remove","删除组",()=>{confirm.hidden=false;footer.hidden=true;back.focus()})
+  keyboardButton(actions,"xr-cancel","取消",()=>this.close())
+  const commit=()=>{
+   const name=field.value.trim()
+   let msg=""
+   if(!name)msg="请填写组名"
+   else if(p.s.decks.some(g=>g.id!==deck?.id&&g.name.toLocaleLowerCase()===name.toLocaleLowerCase()))msg="已有同名背诵组，请换一个名字"
+   if(msg){error.textContent=msg;error.hidden=false;field.focus();return}
+   p.commitGroup(deck,name,notes,selected)
+   this.close()
+  }
+  const ok=keyboardButton(actions,"mod-cta xr-save",deck?"保存":"创建",commit)
+  const confirm=el(root,"xr-actions xr-confirm");confirm.hidden=true
+  el(confirm,"xr-tally","只删除分组，保留笔记和打卡记录。")
+  const buttons=el(confirm,"xr-action-buttons")
+  const back=keyboardButton(buttons,"xr-cancel","取消",()=>{confirm.hidden=true;footer.hidden=false})
+  keyboardButton(buttons,"mod-warning","确认删除",()=>{if(deck)p.deleteGroup(deck.id);this.close()})
+  let visible=[],chosen=false
+  const update=()=>{
+   const n=[...selected].reduce((sum,path)=>sum+(stats.get(path)?.n||0),0)
+   tally.textContent="已选 "+selected.size+" 章 · "+n+" 题"
+   only.setAttribute("aria-pressed",String(chosen))
+   bulk.textContent=visible.length&&visible.every(c=>selected.has(c.path))?"取消全选":"全选"
+   bulk.disabled=!visible.length
+  }
+  const draw=()=>{
+   const term=filter.value.trim().toLowerCase()
+   visible=notes.filter(c=>(!chosen||selected.has(c.path))&&c.path.toLowerCase().includes(term))
+   list.replaceChildren()
+   if(!visible.length)el(list,"xr-empty",!notes.length?"还没有可加入的章节":term?"没有匹配的章节":"还没有选中章节")
+   for(const c of visible){
+    const label=el(list,"xr-note",null,"label");label.title=c.path
+    const box=el(label,"",null,"input");box.type="checkbox";box.checked=selected.has(c.path)
+    box.dataset.note=c.path
+    const name=labelOf(c.path),text=el(label,"xr-note-text",null,"span")
+    el(text,"xr-note-title",name,"span")
+    if(countNames.get(name)>1)el(text,"xr-loc",c.path.slice(0,-name.length-4)||"/","span")
+    const ns=stats.get(c.path)
+    el(label,"xr-note-stat",ns.n+" 题","span")
+    box.onchange=()=>{
+     if(box.checked)selected.add(c.path);else selected.delete(c.path)
+     if(chosen)draw();else update()
+    }
+   }
+   update()
+  }
+  field.oninput=()=>{error.hidden=true}
+  field.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing&&!footer.hidden){e.preventDefault();commit()}}
+  filter.oninput=()=>{draw();list.scrollTop=0}
+  filter.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing&&!e.ctrlKey&&!e.metaKey){e.preventDefault();list.querySelector("input")?.click()}}
+  root.addEventListener("keydown",e=>{
+   if((e.ctrlKey||e.metaKey)&&e.key==="Enter"&&!e.isComposing&&!e.defaultPrevented&&!footer.hidden){
+    e.preventDefault();commit()
+   }
+  })
+  draw()
+  field.focus()
+  if(deck)field.select()
+  if(this.seed){
+   const anchor=list.querySelector("input:checked")
+   if(anchor)root.ownerDocument.defaultView.requestAnimationFrame(()=>{
+    if(anchor.isConnected)anchor.closest(".xr-note")?.scrollIntoView?.({block:"center",behavior:"instant"})
+   })
+  }
+ }
+}
+
+// A guide is local to the device. It never saves cards, notes or group membership.
+const guideCommands=[
+ {id:"quick-group",name:"当前章背诵分组",en:"Choose a group",keys:[{modifiers:["Alt"],key:"g"}]},
+ {id:"new-group",name:"新建背诵组",en:"Create a group"},
+ {id:"manage-groups",name:"管理背诵组",en:"Manage groups"}
+]
+const nextRound=(current,goal)=>current===goal?goal-1:goal
+const guideKey=(plugin,name)=>(plugin.manifest?.id||"xigai-mirror")+":guide:"+name
+function getGuidePref(plugin,name){
+ const key=guideKey(plugin,name)
+ try{
+  if(plugin.app.loadLocalStorage)return plugin.app.loadLocalStorage(key)
+  return JSON.parse(localStorage.getItem(plugin.app.vault.getName()+":"+key))
+ }catch{return null}
+}
+function setGuidePref(plugin,name,value){
+ const key=guideKey(plugin,name)
+ try{
+  if(plugin.app.saveLocalStorage)plugin.app.saveLocalStorage(key,value)
+  else localStorage.setItem(plugin.app.vault.getName()+":"+key,JSON.stringify(value))
+ }catch{/* In-memory preferences still work. */}
+}
+function setupGuide(plugin){
+ const lang=getGuidePref(plugin,"language")
+ const system=getLanguage?.()||document.documentElement.lang||globalThis.navigator?.language||"zh"
+ plugin.guideLang=["en","zh"].includes(lang)?lang:(/^zh/i.test(system)?"zh":"en")
+ plugin.offerGuide=!getGuidePref(plugin,"offered")
+}
+function hideOffer(plugin){
+ if(!plugin.offerGuide)return
+ plugin.offerGuide=false
+ setGuidePref(plugin,"offered",true)
+ plugin.version++
+ plugin.paint()
+}
+function guideEntry(plugin,head){
+ const zh=plugin.guideLang==="zh"
+ const help=keyboardButton(head,"xr-guide-help","?",()=>plugin.openGuide())
+ help.title=zh?"操作速查 · Quick guide":"Quick guide · 操作速查"
+ help.setAttribute("aria-label",help.title)
+ if(plugin.offerGuide){
+  // Retire this invitation on the next launch even if the user ignores it.
+  if(!plugin.offerSeen){plugin.offerSeen=true;setGuidePref(plugin,"offered",true)}
+  const line=el(head.parentElement,"xr-guide-offer")
+  keyboardButton(line,"xr-guide-start",zh?"快速上手 →":"Quick start →",()=>plugin.openGuide())
+  keyboardButton(line,"xr-guide-skip",zh?"全部跳过":"Skip all",()=>{
+   hideOffer(plugin)
+   head.ownerDocument.querySelector(".xr-guide-help")?.focus({preventScroll:true})
+  })
+ }
+}
+function asKeycap(combo,mac){
+ if(!Array.isArray(combo?.modifiers)||!combo.key)return ""
+ const aliases={Mod:mac?"Cmd":"Ctrl",Meta:mac?"Cmd":"Win",Alt:mac?"Option":"Alt",Control:"Ctrl"}
+ const key=combo.key===" "?"Space":combo.key.length===1?combo.key.toUpperCase():combo.key
+ return [...combo.modifiers.map(m=>aliases[m]||m),key].join(" + ")
+}
+async function guideBindings(plugin){
+ const {vault}=plugin.app,mac=!!Platform?.isMacOS
+ const prefix=(plugin.manifest?.id||"xigai-mirror")+":"
+ let saved={},known=true
+ // Only the plugin's own bindings are displayed. Never edit hotkeys.json.
+ if(vault?.adapter&&vault.configDir){
+  try{
+   const path=vault.configDir+"/hotkeys.json"
+   if(await vault.adapter.exists(path))saved=JSON.parse(await vault.adapter.read(path))||{}
+  }catch{known=false}
+ }
+ const keys={}
+ for(const cmd of guideCommands){
+  const value=saved[prefix+cmd.id]
+  const combos=Array.isArray(value)?value:cmd.keys||[]
+  keys[cmd.id]=combos.map(c=>asKeycap(c,mac)).filter(Boolean)
+ }
+ return {keys,known}
+}
+// Opening the native pane is optional. Keep the written steps for other app versions.
+async function openHotkeyPane(app,query){
+ const setting=app.setting
+ if(typeof setting?.open!=="function"||typeof setting.openTabById!=="function")return false
+ try{
+  await setting.open()
+  const tab=await setting.openTabById("hotkeys")
+  const target=tab||setting.activeTab
+  if(target?.id==="hotkeys"||target===tab){
+   if(typeof target?.setQuery==="function")target.setQuery(query)
+   else if(target?.searchComponent?.setValue){
+    target.searchComponent.setValue(query)
+    const input=target.searchComponent.inputEl
+    if(input)input.dispatchEvent(new input.ownerDocument.defaultView.Event("input",{bubbles:true}))
+   }
+  }
+  return true
+ }catch{return false}
+}
+function guideRow(root,icon,title,body){
+ const row=el(root,"xr-h-row")
+ const glyph=el(row,"xr-h-icon",null,"span")
+ glyph.setAttribute("aria-hidden","true")
+ if(setIcon)setIcon(glyph,icon)
+ else glyph.textContent=({"heading-3":"H₃","folder-plus":"＋","folders":"⇄","square-check":"✓","circle-minus":"−"})[icon]
+ const main=el(row,"xr-h-main")
+ const line=el(main,"xr-h-line")
+ el(line,"xr-h-label",title,"strong")
+ const desc=el(main,"xr-h-copy",body)
+ return {main,line,desc}
+}
+function hintKeys(node,keys,suffix,zh,known){
+ const span=el(node,"xr-h-keys",null,"span")
+ if(!keys.length){
+  if(known)el(span,"xr-h-off",zh?"未绑定":"Unassigned","span")
+  return
+ }
+ if(!known)el(span,"xr-h-off",zh?"默认":"Default","span")
+ el(span,"",keys[0],"kbd")
+ if(suffix){
+  el(span,"","→","span")
+  el(span,"",suffix,"kbd")
+ }
+}
+class StudyGuide extends (Modal||class{}){
+ constructor(p){
+  super(p.app);this.p=p;this.round=0;this.action=0;this.expanded=false
+ }
+ onOpen(){
+  this.modalEl.classList.add("xr-modal","xr-help-modal")
+  this.contentEl.classList.add("xr-guide")
+  this.language=this.p.guideLang
+  this.bindings={keys:{"quick-group":[],"new-group":[],"manage-groups":[]},known:false}
+  this.render()
+  guideBindings(this.p).then(data=>{
+   if(this.closed)return
+   this.bindings=data
+   this.showBindings()
+  })
+ }
+ onClose(){
+  this.closed=true
+  if(this.p.dialog===this)this.p.dialog=null
+  this.contentEl.replaceChildren()
+ }
+ render(){
+  const zh=this.language==="zh",root=this.contentEl
+  const t=(cn,en)=>zh?cn:en
+  root.replaceChildren()
+  this.setTitle(t("背诵速查","Review quick guide"))
+  this.modalEl.lang=this.language
+  const langs=el(this.titleEl,"xr-h-langs",null,"span")
+  langs.setAttribute("role","group")
+  langs.setAttribute("aria-label",t("教程语言","Guide language"))
+  for(const [code,name] of [["zh","中文"],["en","English"]]){
+   const b=keyboardButton(langs,"xr-h-lang",name,()=>{
+    if(this.language===code)return
+    this.language=this.p.guideLang=code
+    setGuidePref(this.p,"language",code)
+    this.render()
+    this.titleEl.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true})
+   })
+   b.lang=code
+   b.setAttribute("aria-pressed",String(code===this.language))
+  }
+  const question=guideRow(root,"heading-3",t("写一道题","Write a question"),null)
+  question.desc.append(t("用三级标题（","Use a level-3 heading ("))
+  el(question.desc,"","###","code")
+  question.desc.append(t(" 后加空格），或另起一行以 "," followed by a space) or start a line with "))
+  el(question.desc,"","Q：","code")
+  question.desc.append(t(" 开头。答案写在下方。"," (full-width colon). Add the answer below."))
+  this.create=guideRow(root,"folder-plus",t("新建背诵组","Create a group"),
+   t("点左侧「＋ 新建组」，填组名、勾选笔记，点「创建」。","In the sidebar, click +, name the group, select notes and click Create."))
+  this.move=guideRow(root,"folders",t("加入或移出当前笔记","Add or remove the current note"),
+   t("点右下角的分组按钮，再点组名。一篇笔记可加入多个组，打卡记录共用。","Open the group picker at the bottom right and choose a group. Progress is shared across groups."))
+  const practice=guideRow(root,"square-check",t("打卡与撤销","Mark a review or undo it"),
+   t("点题末第一格就算完成。再点最右边已勾选的方格，撤销一次。","Check the first box beside a question to mark it done. Click the last checked box to undo one review."))
+  this.practice(practice.main,zh)
+  guideRow(root,"circle-minus",t("跳过一道题或一节","Skip a question or section"),
+   t("右键点题目或二级标题，选择免背。再次右键可重新纳入。","Right-click a question or level-2 heading to exclude it. Right-click again to include it."))
+  this.configure(root,zh)
+  this.showBindings()
+ }
+ practice(main,zh){
+  const sample=el(main,"xr-h-demo")
+  el(sample,"xr-h-example",zh?"试一试 · 不计入进度":"Try it · not saved","span")
+  const buttons=el(sample,"xr-ctrl",null,"span")
+  const outcome=el(sample,"xr-h-out",null,"span")
+  outcome.setAttribute("aria-live","polite")
+  const redraw=()=>{
+   outcome.textContent=(zh?["未打卡","已完成 1 遍","已完成 2 遍","已完成 3 遍"]:["Not reviewed","1 review","2 reviews","3 reviews"])[this.round]
+   for(const [i,b] of [...buttons.children].entries()){
+    const goal=i+1
+    b.setAttribute("aria-pressed",String(goal<=this.round))
+    b.title=this.round===goal?(zh?"撤销一次":"Undo one review"):(zh?"记为 "+goal+" 遍":"Set review count to "+goal)
+    b.setAttribute("aria-label",b.title)
+   }
+  }
+  colors.forEach((color,i)=>{
+   const b=keyboardButton(buttons,"xr-btn","",()=>{this.round=nextRound(this.round,i+1);redraw()})
+   b.style.setProperty("--xr-color",color)
+  })
+  redraw()
+ }
+ showBindings(){
+  const {known,keys}=this.bindings
+  for(const r of [this.create,this.move])r.line.querySelector(".xr-h-keys")?.remove()
+  const direct=keys["new-group"]
+  hintKeys(this.create.line,direct.length?direct:keys["quick-group"],direct.length?null:"C",this.language==="zh",known)
+  hintKeys(this.move.line,keys["quick-group"],"1–9",this.language==="zh",known)
+  this.updateAction()
+ }
+ configure(root,zh){
+  const t=(cn,en)=>zh?cn:en
+  const section=el(root,"xr-h-config",null,"details")
+  section.open=this.expanded
+  el(section,"",t("自定义快捷键","Customize hotkeys"),"summary")
+  const body=el(section,"xr-h-setup")
+  section.ontoggle=()=>{
+   this.expanded=section.open
+   if(section.open)body.scrollIntoView?.({block:"nearest"})
+  }
+  const row=el(body,"xr-h-action")
+  const command=el(row,"",null,"select")
+  command.setAttribute("aria-label",t("选择常用操作","Choose an action"))
+  for(const [index,cmd] of guideCommands.entries())el(command,"",zh?cmd.name:cmd.en,"option").value=String(index)
+  command.value=String(this.action)
+  const assigned=el(row,"xr-h-assigned")
+  const copy=el(body,"xr-h-copy")
+  this.updateAction=()=>{
+   const cmd=guideCommands[this.action],{known,keys}=this.bindings
+   assigned.replaceChildren()
+   const combos=keys[cmd.id]
+   if(known&&combos.length)for(const combo of combos)el(assigned,"",combo,"kbd")
+   else assigned.textContent=known?t("未绑定","Unassigned"):t("在设置中查看","Check in Settings")
+   copy.replaceChildren()
+   copy.append(t("在「设置 → 快捷键」搜索 ","In Settings → Hotkeys, search for "))
+   el(copy,"xr-h-query",cmd.name,"strong")
+   copy.append(t("。点命令旁的 ＋，按下顺手的组合键。若有冲突，换一组键再保存。",". Click + next to the command and press a comfortable key combination. Resolve any conflict before saving."))
+  }
+  command.onchange=()=>{this.action=Number(command.value);this.updateAction()}
+  el(body,"xr-h-advice",t("只记一组快捷键就够了。给「当前章背诵分组」设键，再按数字选组。","For a single shortcut, bind the group picker. Then choose a group by number."))
+  const settings=this.p.app.setting
+  if(typeof settings?.open==="function"&&typeof settings?.openTabById==="function"){
+   const go=keyboardButton(body,"xr-h-settings",t("打开快捷键设置","Open hotkey settings"),async()=>{
+    go.disabled=true
+    const opened=await openHotkeyPane(this.p.app,guideCommands[this.action].name)
+    if(this.closed)return
+    if(opened)this.close()
+    else go.remove()
+   })
+  }
+ }
+}
+
+class Options extends (PluginSettingTab||class{}){
+ constructor(app,plugin){super(app,plugin);this.p=plugin}
+ display(){
+  const p=this.p,o=p.s.options,root=this.containerEl
+  root.empty()
+  const update=(k,v)=>{o[k]=v;p.save(true)}
+  new Setting(root).setName("自动加入").addDropdown(d=>d.addOptions(Object.fromEntries([[0,"手动加入"],...p.s.decks.map(g=>[g.id,g.name])])).setValue(String(o.autoGroup)).onChange(v=>update("autoGroup",Number(v))))
+  for(const [k,title,hint] of [["omitSections","跳过的小节","标题及下属内容均不统计。多个标题用逗号隔开。"],["omitFiles","忽略的文件名关键词","多个关键词用逗号隔开。"]]){
+   new Setting(root).setName(title).setDesc(hint).addText(t=>{
+    t.setValue(o[k]);t.inputEl.onchange=()=>update(k,t.getValue().trim()||defaults[k])
+   })
+  }
+ }
+}
+module.exports=class Study extends Plugin{
+ async onload(){
+  const stored=await this.loadData()||{}
+  this.s={documents:{},legacySections:{},sections:{},groups:{},folders:{},marks:{},skip:{},...stored,options:{...defaults,...stored.options}}
+  setupGroups(this.s)
+  setupGuide(this)
+  this.seq=0;this.raw=new Map();this.items=[];this.idx=new Map();this.version=0;this.queue=Promise.resolve()
+  this.bar=this.addStatusBarItem();this.bar.classList.add("xr-status")
+  const w=this.app.workspace,v=this.app.vault,cache=this.app.metadataCache
+  this.registerGroups()
+  this.registerChoices(w)
+  this.obs=new MutationObserver(()=>this.schedule())
+  for(const ev of ["layout-change","file-open","active-leaf-change"])this.registerEvent(w.on(ev,()=>this.schedule()))
+  this.registerEvent(v.on("rename",(f,old)=>{this.rename(old,f.path);this.refresh()}))
+  this.registerEvent(v.on("create",()=>this.refresh()))
+  this.registerEvent(v.on("delete",f=>{
+   if(this.dead||!this.ready||!f?.path)return
+   this.seq++
+   if(this.forget(f.path))this.persist()
+   this.invalidate();this.refresh()
+  }))
+  if(cache){
+   this.registerEvent(cache.on("resolved",()=>this.refresh()))
+   this.registerEvent(cache.on("changed",(f,text,meta)=>{
+    if(!this.ready||f.extension!=="md")return
+    if(v.getAbstractFileByPath&&v.getAbstractFileByPath(f.path)!==f)return
+    const list=headers(text,meta)
+    list.pending=!meta?.sections
+    this.raw.set(f.path,{stamp:this.stamp(f),list})
+    if(this.index(f,this.raw.get(f.path).list))this.persist()
+    this.invalidate()
+   }))
+  }
+  if(PluginSettingTab&&Setting){
+   this.addSettingTab(new Options(this.app,this))
+   this.registerEvent(w.on("file-menu",(menu,file)=>{
+    if(file.extension&&file.extension!=="md")return
+    if(file.extension==="md"){
+     const c=this.idx.get(file.path)
+     if(!c?.qs.length||c.blocked)return
+    }
+    menu.addItem(item=>this.fileMenu(item,file))
+   }))
+  }
+  addEditor(this)
+  w.onLayoutReady(()=>{if(!this.dead){this.ready=true;this.loadNotes()}})
+ }
+ overall(q){
+  const mode=this.s.documents?.[q.path]
+  if(mode!=null)return mode
+  if(q.sectionKey&&!this.s.legacySections?.[q.sectionKey])return this.s.sections[q.sectionKey]
+ }
+ skipped(q){
+  const mode=this.overall(q)
+  if(mode!=null)return mode
+  return (!q.conflict?this.s.skip[q.key]:null)??(q.sectionKey?this.s.sections[q.sectionKey]:false)??false
+ }
+ valid(row){
+  const current=this.idx.get(row.path)
+  return !this.dead&&current?.def&&current.rev===row.rev&&
+    current.entries.some(r=>r.line===row.line&&r.key===row.key&&r.sectionKey===row.sectionKey)
+ }
+ setQuestion(q,skip){
+  if(q.conflict||!this.valid(q)||this.overall(q)!=null)return
+  if(skip==null)delete this.s.skip[q.key]
+  else this.s.skip[q.key]=skip
+  this.save()
+ }
+ setDocument(c,mode){
+  if(!c||this.dead||!this.idx.get(c.path)?.def||c.rev!==this.idx.get(c.path).rev)return
+  if(mode==null)delete this.s.documents[c.path]
+  else this.s.documents[c.path]=mode
+  this.save(true)
+ }
+ setSection(c,row,mode){
+  const key=row.sectionKey
+  if(!key||row.ambiguousSection||!this.valid(row)||this.s.documents[c.path]!=null)return
+  delete this.s.legacySections[key]
+  if(mode==null)delete this.s.sections[key]
+  else this.s.sections[key]=mode
+  this.save(true)
+ }
+ documentChoices(c){
+  const mode=this.s.documents[c.path],out=[]
+  if(mode!==false)out.push(["本文全部纳入背诵","list-checks",()=>this.setDocument(c,false)])
+  if(mode!==true)out.push(["本文全部免背","list-minus",()=>this.setDocument(c,true)])
+  if(mode!=null)out.push(["按小节和条目管理","list-tree",()=>this.setDocument(c,null)])
+  return out
+ }
+ choices(c,row){
+  if(!c||!row)return []
+  const out=[]
+  const section=row.level===2&&row.sectionKey
+  if(!row.key&&!section)return out
+  if(!c.def){
+   if(c.blocked)return out
+   if(c.qs.length){
+    for(const deck of this.s.decks)out.push(["将本章加入"+deck.name,"book-open",()=>this.toggleFile(c.path,deck.id)])
+    out.push(["新建背诵组","plus",()=>this.editGroup(null,c)])
+   }
+   return out
+  }
+  if(this.s.documents[c.path]!=null)return this.documentChoices(c)
+  if(section&&!row.ambiguousSection){
+   const mode=this.s.sections[section]
+   if(mode!==false||this.s.legacySections[section])
+    out.push(["本节全部纳入背诵","list-checks",()=>this.setSection(c,row,false)])
+   if(mode!==true||this.s.legacySections[section])
+    out.push(["本节全部免背","list-minus",()=>this.setSection(c,row,true)])
+   if(mode!=null)out.push(["按条目管理","list-tree",()=>this.setSection(c,row,null)])
+  }
+  if(row.key&&!row.conflict){
+   if(this.overall(row)==null){
+    const off=this.skipped(row)
+    out.push([off?"纳入此题":"免背此题",off?"circle-plus":"circle-minus",()=>this.setQuestion(row,!off)])
+   }else if(!section){
+    const parent=c.entries.find(r=>r.line===row.sectionLine)
+    if(parent)out.push(["本节按条目管理","list-tree",()=>this.setSection(c,parent,null)])
+   }
+  }
+  return out
+ }
+ addChoices(menu,items){
+  for(const [label,icon,action] of items)
+   menu.addItem(it=>it.setTitle(label).setIcon(icon).onClick(action))
+ }
+ registerChoices(w){
+  this.targets=new WeakMap()
+  this.sourceLines=new WeakMap()
+  this.registerMarkdownPostProcessor?.((el,ctx)=>{
+   const section=ctx.getSectionInfo(el)
+   if(!section)return
+   let rev
+   if(typeof section.text==="string"){
+    const indexed=this.idx.get(ctx.sourcePath)?.rev
+    const normalized=revision(section.text)
+    rev=indexed===normalized?indexed:normalized
+   }
+   for(const h of el.querySelectorAll("h1,h2,h3,h4,h5,h6,p")){
+    this.sourceLines.set(h,{line:section.lineStart,rev,path:ctx.sourcePath,
+     locate:()=>ctx.getSectionInfo(el)})
+   }
+  })
+  this.registerEvent(w.on("editor-menu",(menu,editor,info)=>{
+   if(editor.getSelection())return
+   const c=this.idx.get(info?.file?.path||w.getActiveFile()?.path)
+   if(!c||(editor.getValue&&revision(editor.getValue())!==c.rev))return
+   const line=editor.getCursor().line
+   this.addChoices(menu,this.choices(c,c.entries.find(r=>r.line===line)))
+  }))
+  if(!Menu)return
+  this.registerDomEvent(document,"contextmenu",e=>{
+   const t=e.target
+   if(!t?.closest||t.closest("a,button,code,input,textarea")||t.ownerDocument.getSelection()?.toString())return
+   const node=t.closest("h1,h2,h3,h4,h5,h6,.xr-qline")
+   const rec=this.targets.get(node)
+   if(!rec)return
+   const options=this.choices(rec.c,rec.row)
+   if(!options.length)return
+   e.preventDefault();e.stopPropagation()
+   const menu=new Menu()
+   this.addChoices(menu,options)
+   menu.showAtMouseEvent(e)
+  },true)
+ }
+ assign(path,folder,i){
+  const key=folder?(path.endsWith("/")?path:path+"/"):path
+  const map=folder?this.s.folders:this.s.groups
+  if(i==null)delete map[key];else map[key]=i
+  this.save(true)
+ }
+ // Handle explicit deletion and path reuse before the debounced rescan.
+ forget(path){
+  let changed=false
+  const inside=p=>typeof p==="string"&&(p===path||p.startsWith(path+"/"))
+  for(const p of [...this.raw.keys()])if(inside(p)){this.raw.delete(p);this.idx.delete(p)}
+  for(const field of ["groups","folders","documents","marks","skip","sections","legacySections"]){
+   const map=this.s[field]||{}
+   for(const k of Object.keys(map)){
+    let p=k
+    if(field!=="groups"&&field!=="folders"&&field!=="documents"){
+     try{p=JSON.parse(k.replace(/^~/,""))[0]}catch{continue}
+    }
+    if(!inside(p))continue
+    delete map[k];changed=true
+   }
+  }
+  return changed
+ }
+ rename(old,next){
+  if(!old||!next||old===next)return
+  ++this.seq
+  const remap=p=>typeof p==="string"&&(p===old||p.startsWith(old+"/"))?next+p.slice(old.length):p
+  // A folder rename also fires a child event for each moved file.
+  // Only retire destination records for sources that are still present.
+  let changed=false
+  const paths=[...this.raw.keys()].filter(p=>remap(p)!==p)
+  for(const p of paths)if(!this.raw.has(remap(p)))changed=this.forget(remap(p))||changed
+  for(const [p,rec] of [...this.raw]){
+   if(remap(p)===p)continue
+   this.raw.delete(p);this.raw.set(remap(p),rec)
+  }
+  for(const field of ["groups","folders","documents","marks","skip","sections","legacySections"]){
+   const map=this.s[field]||{}
+   for(const [k,v] of Object.entries(map)){
+    let key=remap(k)
+    if(field!=="groups"&&field!=="folders"&&field!=="documents"){
+     if(!k.startsWith("["))continue
+     try{
+      const [p,...tail]=JSON.parse(k)
+      if(p===remap(p))continue
+      key=JSON.stringify([remap(p),...tail])
+     }catch{continue}
+    }
+    if(key!==k){delete map[k];map[key]=v;changed=true}
+   }
+  }
+  if(changed)this.save(true);else this.reindex()
+ }
+ refresh(){clearTimeout(this.wait);this.wait=setTimeout(()=>this.loadNotes(),150)}
+ index(f,list,old){
+  const c=analyse(f,list,this.s,old)
+  if(!list.length)this.idx.delete(f.path)
+  else this.idx.set(f.path,c)
+  return c.dirty
+ }
+ stamp(f){return f.stat?f.stat.mtime+":"+f.stat.size:null}
+ async loadNotes(){
+  if(this.dead)return
+  const seq=++this.seq,cache=this.app.metadataCache,v=this.app.vault,files=v.getMarkdownFiles()
+  const live=new Set(files.map(f=>f.path))
+  let lost=false
+  for(const path of [...this.raw.keys()])if(!live.has(path))lost=this.forget(path)||lost
+  if(lost)this.persist()
+  for(let i=0;i<files.length;i+=12){
+   if(this.dead||this.seq!==seq)return
+   await Promise.all(files.slice(i,i+12).map(async f=>{
+    const path=f.path,stamp=this.stamp(f),cached=this.raw.get(path)
+    const meta=cache?.getFileCache(f)
+    if(cached&&cached.stamp===stamp&&(!cached.list.pending||!meta?.sections))return
+    try{
+     const text=await v.cachedRead(f)
+     if(!this.dead&&this.seq===seq&&path===f.path&&stamp===this.stamp(f)&&this.raw.get(path)===cached){
+      const current=cache?.getFileCache(f)
+      const list=headers(text,current)
+      list.pending=!!cache?.getFileCache&&!current?.sections
+      this.raw.set(path,{stamp,list})
+     }
+    }catch(e){if(v.getAbstractFileByPath?.(path))console.error("背诵索引读取失败",path,e)}
+   }))
+  }
+  if(this.dead||this.seq!==seq)return
+  this.reindex()
+ }
+ reindex(){
+  this.idx.clear()
+  let dirty=false
+  const old=legacyByFile(this.s)
+  for(const [path,x] of this.raw)dirty=this.index({path},x.list,old)||dirty
+  if(dirty)this.persist()
+  this.invalidate()
+ }
+ invalidate(){
+  if(this.dead)return
+  this.items=[...this.idx.values()].filter(c=>c.qs.length)
+  this.version++
+  this.paint()
+  this.redraw?.()
+ }
+ group(c){return c.def}
+ mark(q){return q.conflict?0:(this.s.marks[q.key]??0)}
+ schedule(){
+  if(!this.dead&&!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=null;this.paint()})
+ }
+ stats(cs){
+  const qs=cs.flatMap(c=>c.qs).filter(q=>!this.skipped(q))
+  const rounds=[1,2,3].map(i=>qs.filter(q=>this.mark(q)>=i).length)
+  return {n:qs.length,d:rounds[0],rounds}
+ }
+ save(reindex=false){
+  this.error=false
+  if(reindex)this.reindex()
+  else this.invalidate()
+  this.persist()
+ }
+ persist(){
+  if(!this.queue||!this.saveData)return
+  const copy=JSON.parse(JSON.stringify(this.s))
+  this.queue=this.queue.then(()=>this.saveData(copy)).catch(()=>{this.error=true;this.paint()})
+ }
+ activeItem(){
+  const c=this.idx.get(this.app.workspace.getActiveFile()?.path)
+  return c?.qs.length&&!c.blocked?c:null
+ }
+ showGroup(mode,deck,seed){
+  this.dialog?.close()
+  this.dialog=new GroupDialog(this,mode,deck,seed)
+  this.dialog.open()
+ }
+ quickGroup(){this.showGroup("pick",null,this.activeItem())}
+ editGroup(deck=null,seed=null){this.showGroup("edit",deck,seed)}
+ openGuide(){
+  if(this.dialog)return
+  hideOffer(this)
+  this.dialog=new StudyGuide(this)
+  this.dialog.open()
+ }
+ registerGroups(){
+  if(!this.addCommand)return
+  const callbacks=[()=>this.quickGroup(),()=>this.editGroup(null,this.activeItem()),()=>this.showGroup("pick",null,null)]
+  guideCommands.forEach(({id,name,keys},i)=>{
+   const command={id,name,callback:callbacks[i]}
+   if(keys)command.hotkeys=keys.map(k=>({...k,modifiers:[...k.modifiers]}))
+   this.addCommand(command)
+  })
+  this.addCommand({id:"quick-guide",name:"操作速查 / Quick guide",callback:()=>this.openGuide()})
+  this.groupCommands=new Map()
+  this.refreshCommands()
+ }
+ refreshCommands(){
+  if(!this.groupCommands)return
+  for(const [id,name] of this.groupCommands){
+   if(this.s.decks.some(g=>g.id===id&&g.name===name))continue
+   this.removeCommand("toggle-group-"+id)
+   this.groupCommands.delete(id)
+  }
+  for(const {id,name} of this.s.decks){
+   if(this.groupCommands.has(id))continue
+   this.groupCommands.set(id,name)
+   this.addCommand({id:"toggle-group-"+id,name:"将当前章加入或移出「"+name+"」",checkCallback:checking=>{
+    const c=this.activeItem()
+    if(!c)return false
+    if(!checking)this.toggleFile(c.path,id)
+    return true
+   }})
+  }
+ }
+ toggleFile(path,id){
+  const c=this.idx.get(path)
+  if(!c?.qs.length||c.blocked||!this.s.decks.some(g=>g.id===id))return
+  const ids=new Set(c.members)
+  if(ids.has(id))ids.delete(id);else ids.add(id)
+  this.assign(path,false,compact([...ids]))
+ }
+ commitGroup(deck,name,notes,selected){
+  if(!deck){
+   deck={id:this.s.nextDeck++,name}
+   this.s.decks.push(deck)
+  }else deck.name=name
+  for(const note of notes){
+   const c=this.idx.get(note.path)
+   if(!c||c.blocked||c.members.includes(deck.id)===selected.has(c.path))continue
+   const ids=new Set(c.members)
+   if(selected.has(c.path))ids.add(deck.id);else ids.delete(deck.id)
+   this.s.groups[c.path]=compact([...ids])
+  }
+  this.refreshCommands()
+  this.save(true)
+ }
+ deleteGroup(id){
+  this.s.decks=this.s.decks.filter(g=>g.id!==id)
+  for(const map of [this.s.groups,this.s.folders]){
+   for(const [key,value] of Object.entries(map)){
+    const ids=groupIds(value)
+    if(ids.includes(id))map[key]=compact(ids.filter(g=>g!==id))
+   }
+  }
+  if(this.s.options.autoGroup===id)this.s.options.autoGroup=0
+  this.refreshCommands()
+  this.save(true)
+ }
+ folderGroups(path){
+  const parts=path.split("/").filter(Boolean)
+  while(true){
+   const v=this.s.folders[parts.join("/")+"/"]
+   if(v!=null)return groupIds(v)
+   if(!parts.length)return groupIds(this.s.options.autoGroup)
+   parts.pop()
+  }
+ }
+ fileMenu(item,file){
+  const folder=file.extension!=="md",path=file.path
+  const c=this.idx.get(path)
+  if(!folder&&(!c?.qs.length||c.blocked))return
+  item.setTitle("背诵分组").setIcon("book-open-check")
+  const sub=item.setSubmenu?.()
+  if(!sub){item.onClick(()=>this.showGroup("pick",null,c));return}
+  const ids=folder?this.folderGroups(path):c.members
+  for(const deck of this.s.decks){
+   const on=ids.includes(deck.id)
+   sub.addItem(it=>{
+    it.setTitle(deck.name).onClick(()=>{
+     if(!folder)return this.toggleFile(path,deck.id)
+     this.assign(path,true,compact(on?ids.filter(id=>id!==deck.id):[...ids,deck.id]))
+    })
+    it.setChecked?.(on)
+   })
+  }
+  if(!folder&&c.def){
+   sub.addSeparator?.()
+   this.addChoices(sub,this.documentChoices(c))
+  }
+  if(!folder)sub.addItem(it=>it.setTitle("新建背诵组").setIcon("plus").onClick(()=>this.editGroup(null,c)))
+  sub.addSeparator?.()
+  sub.addItem(it=>it.setTitle("忽略").onClick(()=>this.assign(path,folder,0)))
+  sub.addItem(it=>it.setTitle("跟随默认设置").onClick(()=>this.assign(path,folder,null)))
+ }
+ panels(p){
+  const head=el(p,"xr-group-head")
+  el(head,"","背诵组","span")
+  guideEntry(this,head)
+  keyboardButton(head,"xr-new","＋ 新建组",()=>this.editGroup())
+  const list=el(p,"xr-decks")
+  for(const deck of this.s.decks)this.panel(list,deck)
+ }
+ panel(p,deck){
+  const cs=this.items.filter(c=>c.members.includes(deck.id))
+  const {n,d,rounds}=this.stats(cs)
+  const box=keyboardButton(p,"xr-block","",()=>this.editGroup(deck))
+  box.title="管理「"+deck.name+"」 · "+cs.length+" 章 · 剩 "+(n-d)+" 题"
+  box.setAttribute("aria-label",box.title)
+  const row=el(box,"xr-row",null,"span")
+  el(row,"xr-title",deck.name,"span")
+  el(row,"xr-count",d+" / "+n+"　"+(n?Math.round(d/n*100):0)+"%","span")
+  el(row,"xr-manage","管理","span")
+  const track=el(box,"xr-track",null,"span")
+  rounds.forEach((a,j)=>{
+   const fill=el(track,"xr-fill",null,"span")
+   fill.style.width=(n?100*a/n:0)+"%"
+   fill.style.background=colors[j]
+   if(j>0&&a>0&&a<rounds[j-1])fill.classList.add("xr-edge")
+  })
+ }
+ countSection(c,h){
+  const qs=c.qs.filter(q=>q.sectionLine===h.line)
+  if(!qs.length)return ""
+  const {n,d}=this.stats([{qs}])
+  return d+"/"+n
+ }
+ goToPeer(q,box,editor){
+  if(!q.conflict||!this.valid(q))return
+  const line=q.peer
+  if(editor){
+   if(revision(editor.state.doc.toString())!==q.rev)return
+   editor.dispatch({selection:{anchor:editor.state.doc.line(line+1).from},scrollIntoView:true})
+   editor.focus();return
+  }
+  const leaf=this.app.workspace.getLeavesOfType("markdown").find(l=>
+    l.view.file?.path===q.path&&l.view.contentEl.contains(box))
+  if(!leaf)return
+  if(leaf.view.setEphemeralState)leaf.view.setEphemeralState({line,focus:false})
+  else leaf.setEphemeralState?.({line,focus:false})
+ }
+ controls(p,q,editor){
+  if(q.conflict){
+   const warning=btn(p,"⚠","题目重复，请检查",()=>this.goToPeer(q,p,editor))
+   warning.className="xr-conflict"
+   if(setIcon&&warning.nodeType)setIcon(warning,"triangle-alert")
+   return
+  }
+  const overall=this.overall(q)
+  if(overall===true)return
+  const wrap=el(p,"xr-ctrl",null,"span"),k=this.mark(q),off=this.skipped(q)
+  if(!off)colors.forEach((color,j)=>{
+   const b=btn(wrap,k>j?"✓":"",k===j+1?"撤销第 "+k+" 次":"记为 "+(j+1)+" 次",()=>{
+    if(!this.valid(q)||this.skipped(q)||this.mark(q)!==k)return
+    this.s.marks[q.key]=nextRound(k,j+1);this.save()
+   })
+   b.style.setProperty("--xr-color",color);b.setAttribute("aria-pressed",String(k>j))
+  })
+  if(overall==null)btn(wrap,off?"恢复":"−",off?"恢复此题":"免背此题",()=>{this.setQuestion(q,!off)}).classList.add("xr-skip")
+ }
+ paint(){
+  if(this.dead)return
+  this.obs.disconnect()
+  const w=this.app.workspace
+  const watch=new Set()
+  const sync=(p,cls,key,fn,before)=>{
+   let node=p.querySelector(":scope > ."+cls)
+   if(node?.xrKey===key)return
+   node?.remove()
+   if(key===null)return
+   node=el(p,cls,null,cls==="xr-inline"||cls==="xr-section-count"?"span":"div");node.xrKey=key;if(before)p.insertBefore(node,before);fn(node)
+  }
+  const signature=String(this.version)+"|"
+  for(const l of w.getLeavesOfType("file-explorer")){
+   const root=l.view.containerEl;if(!root)continue
+   const host=root.querySelector(".nav-files-container")?.parentElement||l.view.contentEl||root
+   watch.add(root)
+   const scroll=host.querySelector(".xr-decks")?.scrollTop||0
+   sync(host,"xr-totals",signature,p=>{this.panels(p);p.querySelector(".xr-decks").scrollTop=scroll})
+   for(const f of root.querySelectorAll(".nav-file-title[data-path]")){
+    const c=this.idx.get(f.dataset.path),g=c?.qs.length&&this.group(c)
+    f.classList.toggle("xr-muted",!!c?.qs.length&&!g)
+    sync(f,"xr-badge",g?signature+c.id:null,p=>{
+     const {n,d}=this.stats([c]);p.textContent=d+"/"+n;p.title="已背 "+d+" · 剩余 "+(n-d)
+     if(n&&n===d)p.classList.add("xr-full")
+    })
+   }
+  }
+  const current=w.getActiveFile()?.path
+  let status=""
+  for(const leaf of w.getLeavesOfType("markdown")){
+   const view=leaf.view,root=view.contentEl;if(!root)continue
+   const c=this.idx.get(view.file?.path),g=c?.def,reading=view.getMode()==="preview"
+   root.classList.toggle("xr-study",!!c?.qs.length)
+   watch.add(root)
+   if(c&&g&&c.qs.length&&c.path===current){const {n,d}=this.stats([c]);status="本章  "+d+" / "+n+"　剩 "+(n-d)+" 题"}
+   if(!reading)continue
+   if(c?.qs.some(q=>!q.level))wrapPrompts(root,this.sourceLines)
+   const seen=new Map(),groups=new Map(),rendered=[]
+   for(const h of root.querySelectorAll(".markdown-preview-view :is(h1,h2,h3,h4,h5,h6,.xr-qline)")){
+    if(h.closest(".internal-embed,.markdown-embed,blockquote,.callout"))continue
+    let text=h.dataset.heading
+    if(!text){
+     const copy=h.cloneNode(true)
+     copy.querySelectorAll(".xr-inline,.xr-section-count,.heading-collapse-indicator,.heading-copy-link").forEach(n=>n.remove())
+     text=copy.textContent
+    }
+    const title=tidy(text),level=h.tagName==="SPAN"?0:Number(h.tagName[1]),match=level+" "+title
+    rendered.push({h,match,level,title})
+    groups.set(match,(groups.get(match)||0)+1)
+   }
+   for(const {h,match,level,title} of rendered){
+    const pos=seen.get(match)||0
+    seen.set(match,pos+1)
+    let source=this.sourceLines.get(h)
+    if(source&&c&&(source.rev!==c.rev||source.path!==c.path)){
+     let live
+     try{live=source.locate?.()}catch{live=null}
+     if(live?.text!=null&&revision(live.text)===c.rev&&
+        (source.path===c.path||view.previewMode?.renderer?.getSectionInfo?.(h))){
+      source={...source,path:c.path,line:live.lineStart+(source.offset||0),rev:c.rev}
+      this.sourceLines.set(h,source)
+     }
+    }
+    const matches=c?.entries.filter(r=>r.title===title&&r.level===level)||[]
+    const row=source?((!source.path||source.path===c?.path)&&(!source.rev||source.rev===c?.rev)
+      ?matches.find(r=>r.line===source.line):null)
+      :(matches.length===groups.get(match)?matches[pos]:null)
+    if(row)this.targets.set(h,{c,row})
+    else this.targets.delete(h)
+    const q=row?.key?row:null
+    if(level===2){
+     const count=row&&g?this.countSection(c,row):""
+     sync(h,"xr-section-count",count||null,p=>{p.textContent=count})
+    }
+    h.classList.toggle("xr-question",!!q)
+    h.classList.toggle("xr-dim",!!(g&&q&&(this.mark(q)||this.skipped(q))))
+    sync(h,"xr-inline",g&&q?JSON.stringify([q.key,q.line,this.version,this.mark(q),this.skipped(q),this.overall(q)]):null,p=>this.controls(p,q))
+   }
+  }
+  for(const leaf of w.getLeavesOfType("outline")){
+   const root=leaf.view?.contentEl||leaf.view?.containerEl?.querySelector(".view-content")
+   if(!root||root.classList.contains("markdown-view"))continue
+   watch.add(root)
+   const c=this.idx.get(leaf.view.file?.path||current)
+   const titles=[...root.querySelectorAll(".tree-item-self")]
+   const headings=c?.entries.filter(r=>r.level)||[]
+   for(const [pos,node] of titles.entries()){
+    const title=node.querySelector(".tree-item-inner")?.textContent
+    const possible=headings.filter(x=>x.title===tidy(title))
+    const h=possible.length===1?possible[0]:titles.length===headings.length?headings[pos]:null
+    const count=c?.def&&h?.level===2&&tidy(title)===h.title?this.countSection(c,h):""
+    sync(node,"xr-section-count",count||null,p=>{p.textContent=count})
+   }
+  }
+  const text=this.error?"进度未保存，请检查文件权限":status
+  const active=this.idx.get(current)
+  sync(this.bar,"xr-foot",active&&(active.qs.length||active.manual)?signature+active.id+text:null,p=>{
+   if(text||active.blocked)el(p,"",text||"已忽略","span")
+   if(active.blocked)return
+   const names=this.s.decks.filter(g=>active.members.includes(g.id)).map(g=>g.name)
+   const button=keyboardButton(p,"xr-open",names.length?names[0]+(names.length>1?" +"+(names.length-1):"")+" ⌄":"加入背诵组",()=>this.quickGroup())
+   button.title=names.length?"当前分组 · "+names.join("、"):"选择背诵组"
+   button.setAttribute("aria-label",button.title)
+  })
+  for(const r of watch)this.obs.observe(r,{childList:true,subtree:true})
+ }
+ onunload(){
+  this.dialog?.close()
+  this.dead=true;clearTimeout(this.wait);cancelAnimationFrame(this.frame);this.obs.disconnect()
+  document.querySelectorAll(".xr-inline,.xr-head,.xr-badge,.xr-section-count,.xr-totals").forEach(e=>e.remove())
+  document.querySelectorAll(".xr-qline").forEach(x=>x.replaceWith(...x.childNodes))
+  document.querySelectorAll(".xr-study").forEach(e=>e.classList.remove("xr-study"))
+  document.querySelectorAll(".xr-muted,.xr-dim,.xr-question").forEach(e=>e.classList.remove("xr-muted","xr-dim","xr-question"))
+ }
+}
